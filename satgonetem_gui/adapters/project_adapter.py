@@ -87,14 +87,14 @@ class ProjectAdapter:
                 ground_objects_properties=ground_props,
             )
 
-            topology = TopologyManager.from_satcom(simulation_property)
-            topology._apply_network_config(
-                NetworkConfig(
+            topology = TopologyManager.from_satcom(
+                simulation_property,
+                network_config=NetworkConfig(
                     project_name=name,
                     update_time=payload.update_time,
                     isl_link_capacity=payload.isl_capacity,
                     gnd_link_capacity=payload.gs_capacity,
-                )
+                ),
             )
             topology.set_status(True)
 

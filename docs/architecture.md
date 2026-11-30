@@ -544,7 +544,7 @@ Branch coverage is enabled with an 85% minimum; the current suite is at
 - `uv.lock` is the source of truth and is committed.
 - Runtime data is packaged under `satgonetem_gui/data/` and loaded through
   `importlib.resources`; the wheel test verifies it is present.
-- SatGoNetEm is pinned to the `v0.3.2` Git tag (commit `b5a2f6e`). The runtime
+- SatGoNetEm is pinned to the `v0.4.0` Git tag (commit `6c61b38`). The runtime
   dependency is a PEP 508 direct URL, so built wheel metadata carries the pin
   instead of a floating version range; `[tool.uv.sources]` pins the same tag
   for `uv` resolution. The 10x10 adapter contract tests pass against the tag.
@@ -553,7 +553,7 @@ Branch coverage is enabled with an 85% minimum; the current suite is at
 - CI runs on pushes and pull requests to `main` and `develop`, installs Python
   and npm dependencies, runs Python/Vitest/Playwright tests, and verifies the
   wheel contains application modules, data, templates, and static assets and
-  that its metadata pins the SatGoNetEm `v0.3.2` direct URL.
+  that its metadata pins the SatGoNetEm `v0.4.0` direct URL.
 - `node_modules/`, `.npm-cache/`, and Playwright browser/artifacts are ignored.
 
 ## Status
