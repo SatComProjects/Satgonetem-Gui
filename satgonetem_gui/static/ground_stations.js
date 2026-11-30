@@ -1,11 +1,13 @@
 /** Ground-station preset selection page. */
-import { api } from "./api.js";
+import { api } from "./api.js?v=4";
 import {
   buildStationMap,
   selectedStations,
+  selectionSummary,
   setPresetSelection,
   stationKey,
-} from "./ground_stations_model.js";
+  validateStationName,
+} from "./ground_stations_model.js?v=3";
 
 const presetSelect = document.getElementById("preset_select");
 const tbody = document.getElementById("station_tbody");
@@ -28,10 +30,26 @@ function updateCount() {
   selectedCount.textContent = `${selectedKeys.size + customStations.length} selected`;
 }
 
+function syncCheckAll() {
+  const summary = selectionSummary(
+    selectedKeys,
+    currentPresetName,
+    currentStations,
+  );
+  checkAllBox.checked = summary === "all";
+  checkAllBox.indeterminate = summary === "some";
+}
+
 function renderTable() {
   tbody.replaceChildren();
   if (currentStations.length === 0) {
     tableEmpty.style.display = "";
+    tableEmpty.textContent =
+      presets.length === 0
+        ? "No ground-station presets available."
+        : "No stations in this file.";
+    updateCount();
+    syncCheckAll();
     return;
   }
   tableEmpty.style.display = "none";
@@ -47,6 +65,7 @@ function renderTable() {
     checkbox.type = "checkbox";
     checkbox.dataset.key = key;
     checkbox.checked = checked;
+    checkbox.setAttribute("aria-label", `${station.name} station`);
     checkbox.addEventListener("change", () => {
       if (checkbox.checked) {
         selectedKeys.add(key);
@@ -56,6 +75,7 @@ function renderTable() {
         row.classList.remove("row-selected");
       }
       updateCount();
+      syncCheckAll();
     });
     checkCell.appendChild(checkbox);
     row.appendChild(checkCell);
@@ -65,7 +85,7 @@ function renderTable() {
       station.name,
       station.latitude,
       station.longitude,
-      station.elevation_km,
+      station.elevation_m,
     ]) {
       const cell = document.createElement("td");
       cell.textContent = value;
@@ -74,6 +94,7 @@ function renderTable() {
     tbody.appendChild(row);
   }
   updateCount();
+  syncCheckAll();
 }
 
 function loadPreset(index) {
@@ -122,7 +143,7 @@ function renderCustomList() {
   for (const [index, station] of customStations.entries()) {
     const item = document.createElement("li");
     const label = document.createElement("span");
-    label.textContent = `${station.name} (${station.latitude}, ${station.longitude}, ${station.elevation_km} km)`;
+    label.textContent = `${station.name} (${station.latitude}, ${station.longitude}, ${station.elevation_m} m)`;
     const remove = document.createElement("button");
     remove.textContent = "Remove";
     remove.type = "button";
@@ -144,8 +165,25 @@ document.getElementById("add_custom_btn").addEventListener("click", () => {
   const latitude = parseFloat(document.getElementById("c_lat").value);
   const longitude = parseFloat(document.getElementById("c_lon").value);
   const elevation = parseFloat(document.getElementById("c_elev").value || "0");
-  if (!name || Number.isNaN(latitude) || Number.isNaN(longitude)) {
+  const nameError = validateStationName(name);
+  if (nameError) {
+    alert(nameError);
+    return;
+  }
+  if (!name || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
     alert("Name, latitude, and longitude are required.");
+    return;
+  }
+  if (latitude < -90 || latitude > 90) {
+    alert("Latitude must be between -90 and 90.");
+    return;
+  }
+  if (longitude < -180 || longitude > 180) {
+    alert("Longitude must be between -180 and 180.");
+    return;
+  }
+  if (!Number.isFinite(elevation) || elevation < -1000) {
+    alert("Elevation must be at least -1000 metres.");
     return;
   }
   customStations.push({
@@ -153,7 +191,7 @@ document.getElementById("add_custom_btn").addEventListener("click", () => {
     name,
     latitude,
     longitude,
-    elevation_km: Number.isNaN(elevation) ? 0 : elevation,
+    elevation_m: elevation,
   });
   customNextIdx += 1;
   document.getElementById("c_name").value = "";
@@ -181,9 +219,12 @@ async function loadPresets() {
       presetSelect.appendChild(option);
     }
     if (presets.length > 0) loadPreset(0);
+    else renderTable();
   } catch (error) {
     tableEmpty.style.display = "";
     tableEmpty.textContent = error.message || "Failed to load presets.";
+    checkAllBox.checked = false;
+    checkAllBox.indeterminate = false;
   }
 }
 

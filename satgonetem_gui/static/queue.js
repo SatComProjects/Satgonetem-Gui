@@ -1,30 +1,50 @@
-/** Shared traffic job queue, persistence, polling, and result charts. */
-import { api, ApiError } from "./api.js";
+/**
+ * Shared traffic job queue.
+ *
+ * This controller owns queue items, stable IDs, timers, cross-tab sync,
+ * start/cancel/remove/clear actions, polling with retry/backoff, and the queue
+ * panel rendering. Result plots, the results/history dialog, and the history
+ * ledger live in their own modules and are wired in from here.
+ */
+import { api, ApiError } from "./api.js?v=4";
+import { byId } from "./dom.js";
 import { escapeHtml } from "./escape.js";
+import { captureHistory, initHistoryPanel } from "./history_panel.js?v=1";
 import {
   addItem,
   activeCount,
+  cloneQueueItem,
   findItem,
   isTerminal,
   normalizeStoredItems,
+  pollRetryDelay,
+  remainingDelay,
   removeItem,
   startableItems,
   updateItem,
-} from "./queue_model.js";
+} from "./queue_model.js?v=4";
+import { initResultsModal } from "./results_modal.js?v=1";
+import { destroyCharts, plotResult } from "./traffic_plots.js?v=1";
 
 const JQ_KEY = "sgnt_traffic_queue";
+const MAX_POLL_FAILURES = 5;
 
 const jq = { items: [], timers: {} };
-
-function byId(id) {
-  return document.getElementById(id);
-}
+let storageSync = false;
+const TAB_ID = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 function jqSave() {
+  if (storageSync) return;
+  const message = byId("jq-storage-msg");
   try {
-    localStorage.setItem(JQ_KEY, JSON.stringify(jq.items));
+    const items = jq.items.map(({ results: _results, ...rest }) => rest);
+    localStorage.setItem(JQ_KEY, JSON.stringify(items));
+    if (message) message.textContent = "";
   } catch {
-    /* storage may be unavailable */
+    if (message) {
+      message.textContent =
+        "Queue state could not be saved in this browser; active jobs stay tracked in this tab.";
+    }
   }
 }
 
@@ -40,18 +60,58 @@ function schedule(id, delay, callback) {
   jq.timers[id] = setTimeout(callback, delay);
 }
 
+function cancelJob(jobId) {
+  // Best effort: the queue item is already gone, so there is nowhere to show
+  // a failure. The server reaps finished jobs on its own.
+  api.post("/api/traffic/cancel", { job_id: jobId }).catch(() => {});
+}
+
+function claimStart(id) {
+  const key = `sgnt_traffic_start_${id}`;
+  const now = Date.now();
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const claim = JSON.parse(raw);
+      if (claim.owner !== TAB_ID && Number(claim.until) > now) {
+        return false;
+      }
+    }
+    localStorage.setItem(
+      key,
+      JSON.stringify({ owner: TAB_ID, until: now + 15_000 }),
+    );
+    return true;
+  } catch {
+    return true;
+  }
+}
+
 function queueInit() {
   jqLoad();
+  initHistoryPanel({ addItem: jqAdd });
   jqRender();
   bindStaticControls();
+  initResultsModal({
+    destroyCharts,
+    fallbackFocus: () => byId("jq-toggle")?.focus(),
+  });
+  window.addEventListener("storage", handleQueueStorage);
 }
 
 function bindStaticControls() {
   byId("jq-toggle")?.addEventListener("click", jqToggleCollapsed);
   byId("jq-start-all")?.addEventListener("click", jqStartAll);
   byId("jq-clear")?.addEventListener("click", jqClear);
-  byId("results-close")?.addEventListener("click", closeResults);
-  byId("results-backdrop")?.addEventListener("click", closeResults);
+}
+
+function handleQueueStorage(event) {
+  if (event.key !== JQ_KEY) return;
+  storageSync = true;
+  for (const id of Object.keys(jq.timers)) clearTimer(id);
+  jqLoad();
+  jqRender();
+  storageSync = false;
 }
 
 function jqLoad() {
@@ -61,14 +121,21 @@ function jqLoad() {
   } catch {
     stored = [];
   }
-  jq.items = stored.map((item) =>
-    item.status === "starting" || item.status === "scheduled"
-      ? { ...item, status: "queued" }
-      : item,
-  );
+  jq.items = stored.map((item) => {
+    if (item.status === "starting") {
+      return { ...item, status: "queued", start_at: null };
+    }
+    if (item.status === "scheduled" && !Number.isFinite(item.start_at)) {
+      return { ...item, status: "queued", start_at: null };
+    }
+    return item;
+  });
   for (const item of jq.items) {
     if (item.status === "running" && item.job_id) {
       schedule(item.id, 0, () => jqTrack(item.id));
+    } else if (item.status === "scheduled") {
+      const delay = remainingDelay(item);
+      schedule(item.id, delay ?? 0, () => jqStartNow(item.id));
     }
   }
   jqSave();
@@ -78,9 +145,12 @@ function jqToggleCollapsed() {
   const panel = byId("floating-queue");
   if (!panel) return;
   panel.classList.toggle("collapsed");
+  const collapsed = panel.classList.contains("collapsed");
+  const header = byId("jq-toggle");
+  if (header) header.setAttribute("aria-expanded", String(!collapsed));
   const icon = byId("jq-toggle-icon");
   if (icon) {
-    icon.textContent = panel.classList.contains("collapsed") ? "\u25B2" : "\u25BC";
+    icon.textContent = collapsed ? "\u25B2" : "\u25BC";
   }
 }
 
@@ -88,6 +158,8 @@ function jqExpand() {
   const panel = byId("floating-queue");
   if (!panel) return;
   panel.classList.remove("collapsed");
+  const header = byId("jq-toggle");
+  if (header) header.setAttribute("aria-expanded", "true");
   const icon = byId("jq-toggle-icon");
   if (icon) icon.textContent = "\u25BC";
 }
@@ -118,6 +190,9 @@ function jqRender() {
     .map((item) => {
       const id = escapeHtml(item.id);
       const canStart = item.status === "queued" || item.status === "scheduled";
+      const canRetry = item.status === "error" || item.status === "cancelled";
+      const canCancel =
+        item.status === "running" || item.status === "scheduled";
       return `
         <div class="queue-item">
           <div class="queue-item-header">
@@ -125,10 +200,13 @@ function jqRender() {
             <span class="queue-label">${escapeHtml(item.label)}</span>
             <span class="queue-status">${escapeHtml(item.status)}</span>
           </div>
+          ${item.error ? `<div class="queue-error">${escapeHtml(item.error)}</div>` : ""}
           <div class="queue-item-actions">
             ${item.status === "done" ? `<button type="button" class="button small secondary" data-action="plot" data-id="${id}">Plot</button>` : ""}
             ${canStart ? `<button type="button" class="button small" data-action="start" data-id="${id}">Start</button>` : ""}
-            ${item.status === "running" ? `<button type="button" class="button small secondary" data-action="cancel" data-id="${id}">Cancel</button>` : ""}
+            ${canRetry ? `<button type="button" class="button small" data-action="start" data-id="${id}">Retry</button>` : ""}
+            ${canCancel ? `<button type="button" class="button small secondary" data-action="cancel" data-id="${id}">Cancel</button>` : ""}
+            <button type="button" class="button small secondary" data-action="clone" data-id="${id}">Clone</button>
             <button type="button" class="button small secondary" data-action="remove" data-id="${id}">Remove</button>
           </div>
         </div>`;
@@ -147,6 +225,9 @@ function jqRender() {
           break;
         case "cancel":
           jqCancel(id);
+          break;
+        case "clone":
+          jqClone(id);
           break;
         case "remove":
           jqRemove(id);
@@ -168,7 +249,17 @@ function jqAdd(item) {
   return created.id;
 }
 
+function jqClone(id) {
+  const item = findItem(jq.items, id);
+  if (!item) return;
+  jqAdd(cloneQueueItem(item));
+}
+
 function jqRemove(id) {
+  const item = findItem(jq.items, id);
+  if (item && item.status === "running" && item.job_id) {
+    cancelJob(item.job_id);
+  }
   clearTimer(id);
   jq.items = removeItem(jq.items, id);
   jqSave();
@@ -176,6 +267,11 @@ function jqRemove(id) {
 }
 
 function jqClear() {
+  for (const item of jq.items) {
+    if (item.status === "running" && item.job_id) {
+      cancelJob(item.job_id);
+    }
+  }
   for (const id of Object.keys(jq.timers)) clearTimer(id);
   jq.items = [];
   jqSave();
@@ -191,9 +287,22 @@ function jqStartAll() {
 function jqStartOne(id) {
   const item = findItem(jq.items, id);
   if (!item || item.status === "running" || item.status === "starting") return;
+  if (item.status === "scheduled") {
+    clearTimer(id);
+    jq.items = updateItem(jq.items, id, {
+      status: "starting",
+      start_at: null,
+      error: null,
+    });
+    jqSave();
+    jqRender();
+    schedule(id, 0, () => jqStartNow(id));
+    return;
+  }
   const delayMs = Math.max(0, (Number(item.delay) || 0) * 1000);
   jq.items = updateItem(jq.items, id, {
     status: delayMs > 0 ? "scheduled" : "starting",
+    start_at: delayMs > 0 ? Date.now() + delayMs : null,
     error: null,
   });
   jqSave();
@@ -204,28 +313,48 @@ function jqStartOne(id) {
 async function jqStartNow(id) {
   clearTimer(id);
   const item = findItem(jq.items, id);
-  if (!item) return;
-  jq.items = updateItem(jq.items, id, { status: "starting", error: null });
+  if (!item) return false;
+  if (!claimStart(id)) return false;
+  jq.items = updateItem(jq.items, id, {
+    status: "starting",
+    start_at: null,
+    error: null,
+  });
   jqSave();
   jqRender();
+  let data;
   try {
-    const data = await api.post(`/api/traffic/${item.kind}`, item.payload);
-    jq.items = updateItem(jq.items, id, {
-      status: "running",
-      job_id: data.job_id,
-      error: null,
-    });
-    jqSave();
-    jqRender();
-    jqTrack(id);
+    data = await api.post(`/api/traffic/${item.kind}`, item.payload);
   } catch (error) {
-    jq.items = updateItem(jq.items, id, {
-      status: "error",
-      error: error.message || "Start failed",
-    });
-    jqSave();
-    jqRender();
+    const current = findItem(jq.items, id);
+    if (current && !isTerminal(current)) {
+      jq.items = updateItem(jq.items, id, {
+        status: "error",
+        error: error.message || "Start failed",
+      });
+      jqSave();
+      jqRender();
+    }
+    return false;
   }
+  const current = findItem(jq.items, id);
+  if (!current || isTerminal(current)) {
+    // The item was removed, cleared, or cancelled while the start request was
+    // in flight, so cancel the orphaned backend job instead of resurrecting it.
+    cancelJob(data.job_id);
+    return false;
+  }
+  jq.items = updateItem(jq.items, id, {
+    status: "running",
+    job_id: data.job_id,
+    started_at: Date.now(),
+    poll_failures: 0,
+    error: null,
+  });
+  jqSave();
+  jqRender();
+  jqTrack(id);
+  return true;
 }
 
 async function jqTrack(id) {
@@ -237,32 +366,60 @@ async function jqTrack(id) {
     const status = await api.get(
       `/api/traffic/status?job_id=${encodeURIComponent(item.job_id)}`,
     );
+    const current = findItem(jq.items, id);
+    if (!current || isTerminal(current)) return;
     if (status.status === "done") {
       jq.items = updateItem(jq.items, id, {
         status: "done",
         results: status.results || null,
+        poll_failures: 0,
       });
       jqSave();
       jqRender();
+      captureHistory(current, status.results || null);
       return;
     }
     if (status.status === "error") {
       jq.items = updateItem(jq.items, id, {
         status: "error",
         error: status.error || "Unknown error",
+        poll_failures: 0,
       });
       jqSave();
       jqRender();
       return;
     }
     if (status.status === "cancelled") {
-      jq.items = updateItem(jq.items, id, { status: "cancelled" });
+      jq.items = updateItem(jq.items, id, {
+        status: "cancelled",
+        poll_failures: 0,
+      });
       jqSave();
       jqRender();
       return;
     }
+    if (status.status !== "running") {
+      jq.items = updateItem(jq.items, id, {
+        status: "error",
+        error: `Unknown job status: ${status.status ?? "missing"}`,
+        poll_failures: 0,
+      });
+      jqSave();
+      jqRender();
+      return;
+    }
+    if (current.poll_failures || current.error) {
+      jq.items = updateItem(jq.items, id, {
+        poll_failures: 0,
+        error: null,
+      });
+      jqSave();
+      jqRender();
+    }
     schedule(id, 1000, () => jqTrack(id));
   } catch (error) {
+    const current = findItem(jq.items, id);
+    if (!current || isTerminal(current)) return;
     if (error instanceof ApiError && error.status === 404) {
       jq.items = updateItem(jq.items, id, {
         status: "error",
@@ -272,7 +429,17 @@ async function jqTrack(id) {
       jqRender();
       return;
     }
-    schedule(id, 1500, () => jqTrack(id));
+    const failures = (current.poll_failures || 0) + 1;
+    jq.items = updateItem(jq.items, id, {
+      poll_failures: failures,
+      error:
+        failures >= MAX_POLL_FAILURES
+          ? `Status check failed ${failures} times; retrying: ${error.message || "network error"}`
+          : current.error,
+    });
+    jqSave();
+    jqRender();
+    schedule(id, pollRetryDelay(failures), () => jqTrack(id));
   }
 }
 
@@ -284,560 +451,76 @@ async function jqCancel(id) {
     try {
       await api.post("/api/traffic/cancel", { job_id: item.job_id });
     } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        // The job finished before the cancel arrived; refresh to pick up its
+        // terminal result instead of replacing it with an error.
+        jqTrack(id);
+        return;
+      }
+      const current = findItem(jq.items, id);
+      if (current && !isTerminal(current)) {
+        jq.items = updateItem(jq.items, id, {
+          error: error.message || "Cancel failed",
+        });
+        jqSave();
+        jqRender();
+        if (current.job_id) {
+          schedule(id, 1500, () => jqTrack(id));
+        }
+      }
+      return;
+    }
+  }
+  const current = findItem(jq.items, id);
+  if (!current || isTerminal(current)) return;
+  jq.items = updateItem(jq.items, id, { status: "cancelled" });
+  jqSave();
+  jqRender();
+}
+
+async function jqPlot(id) {
+  let item = findItem(jq.items, id);
+  if (!item) return;
+
+  if (!item.results && item.job_id) {
+    try {
+      const status = await api.get(
+        `/api/traffic/status?job_id=${encodeURIComponent(item.job_id)}`,
+      );
+      if (status.status === "done" && status.results) {
+        jq.items = updateItem(jq.items, id, {
+          status: "done",
+          results: status.results,
+          poll_failures: 0,
+        });
+        jqSave();
+        jqRender();
+        item = findItem(jq.items, id);
+        captureHistory(item, status.results);
+      }
+    } catch (error) {
       jq.items = updateItem(jq.items, id, {
-        status: "error",
-        error: error.message || "Cancel failed",
+        error: error.message || "Could not load results",
       });
       jqSave();
       jqRender();
       return;
     }
   }
-  jq.items = updateItem(jq.items, id, { status: "cancelled" });
-  jqSave();
-  jqRender();
-}
 
-function jqPlot(id) {
-  const item = findItem(jq.items, id);
-  if (!item || !item.results) return;
-  if (item.kind === "iperf3") plotIperf3(item);
-  else if (item.kind === "ping") plotPing(item);
-  else if (item.kind === "hping3") plotHping3(item);
-}
-
-function openModal(title, body) {
-  const modal = byId("results-modal");
-  const titleElement = byId("results-title");
-  const bodyElement = byId("results-body");
-  if (titleElement) titleElement.textContent = title;
-  if (bodyElement) bodyElement.innerHTML = body;
-  if (modal) modal.style.display = "flex";
-}
-
-function closeResults() {
-  const modal = byId("results-modal");
-  if (modal) modal.style.display = "none";
-}
-
-function plotIperf3(item) {
-  const result = item.results;
-  const isTcp = (result.protocol || "").toUpperCase() === "TCP";
-  const isUdp = !isTcp;
-
-  let metricsHtml = '<div class="results-grid">';
-  metricsHtml += metricItem("Protocol", result.protocol);
-  metricsHtml += metricItem("Duration", `${fmt(result.duration_seconds)} s`);
-  metricsHtml += metricItem("Avg Throughput", `${fmt(result.avg_throughput_mbps)} Mbps`);
-  metricsHtml += metricItem("Max Throughput", `${fmt(result.max_throughput_mbps)} Mbps`);
-  metricsHtml += metricItem("Min Throughput", `${fmt(result.min_throughput_mbps)} Mbps`);
-  if (isTcp) {
-    metricsHtml += metricItem("Total Bytes Sent", fmtBytes(result.total_bytes_sent));
-    metricsHtml += metricItem(
-      "Total Bytes Received",
-      fmtBytes(result.total_bytes_received),
-    );
-    metricsHtml += metricItem("Retransmits", result.total_retransmits);
-    metricsHtml += metricItem("Avg RTT", `${fmt(result.avg_rtt_ms)} ms`);
-    metricsHtml += metricItem("Max RTT", `${fmt(result.max_rtt_ms)} ms`);
-  } else {
-    metricsHtml += metricItem("Total Packets", result.total_packets);
-    metricsHtml += metricItem("Lost Packets", result.total_lost_packets);
-    metricsHtml += metricItem("Avg Loss", `${fmt(result.avg_loss_percent)} %`);
-    metricsHtml += metricItem("Avg Jitter", `${fmt(result.avg_jitter_ms)} ms`);
-    metricsHtml += metricItem("Out of Order", result.total_out_of_order);
+  if (!item || !item.results) {
+    if (item) {
+      jq.items = updateItem(jq.items, id, {
+        error: "Results are not available for this job.",
+      });
+      jqSave();
+      jqRender();
+    }
+    return;
   }
-  if (result.pmtu) metricsHtml += metricItem("Path MTU", `${result.pmtu} bytes`);
-  metricsHtml += "</div>";
-
-  const chartsHtml =
-    '<div class="chart-grid">' +
-    '<div class="chart-container"><canvas id="chart-main-1"></canvas></div>' +
-    '<div class="chart-container"><canvas id="chart-aux"></canvas></div>' +
-    '<div class="chart-container"><canvas id="chart-main-2"></canvas></div>' +
-    '<div class="chart-container"><canvas id="chart-cum"></canvas></div>' +
-    (isTcp
-      ? '<div class="chart-container"><canvas id="chart-tput-tcp"></canvas></div>'
-      : "") +
-    "</div>";
-
-  openModal(
-    `iperf3 Results - ${item.payload.src} -> ${item.payload.dst}`,
-    metricsHtml + chartsHtml,
-  );
-
-  requestAnimationFrame(() => {
-    const intervals = Array.isArray(result.intervals) ? result.intervals : [];
-    const streamCount = intervals.reduce(
-      (max, entry) =>
-        Math.max(max, Array.isArray(entry.streams) ? entry.streams.length : 0),
-      0,
-    );
-    const flowColors = [
-      "#ef4444",
-      "#22c55e",
-      "#eab308",
-      "#a78bfa",
-      "#f472b6",
-      "#60a5fa",
-      "#f97316",
-      "#84cc16",
-    ];
-
-    const times = [];
-    const throughput = [];
-    const cumulativeBits = [];
-    const cwnd = [];
-    const rtt = [];
-    const aux = [];
-    const jitter = [];
-    const perThroughput = Array.from({ length: streamCount }, () => []);
-    const perCwnd = Array.from({ length: streamCount }, () => []);
-    const perRtt = Array.from({ length: streamCount }, () => []);
-    const perJitter = Array.from({ length: streamCount }, () => []);
-    const perAux = Array.from({ length: streamCount }, () => []);
-
-    let cumulative = 0;
-    let elapsed = 0;
-
-    intervals.forEach((entry) => {
-      const sum = entry.sum || {};
-      const bitsPerSecond = sum.bits_per_second || 0;
-      const bytes = sum.bytes || 0;
-      let delta = Number(
-        sum.seconds != null
-          ? sum.seconds
-          : sum.end != null && sum.start != null
-            ? sum.end - sum.start
-            : 1,
-      );
-      if (!Number.isFinite(delta) || delta <= 0) delta = 1;
-      elapsed += delta;
-      cumulative += (bytes || 0) * 8;
-      times.push(elapsed);
-      throughput.push(bitsPerSecond / 1e6);
-      cumulativeBits.push(cumulative / 1e6);
-
-      if (isTcp) {
-        const stream = (entry.streams && entry.streams[0]) || {};
-        cwnd.push(stream.snd_cwnd != null ? stream.snd_cwnd / 1024.0 : null);
-        rtt.push(stream.rtt != null ? stream.rtt / 1000.0 : null);
-        aux.push(stream.retransmits != null ? stream.retransmits : 0);
-        for (let index = 0; index < streamCount; index += 1) {
-          const itemStream = (entry.streams && entry.streams[index]) || {};
-          perThroughput[index].push(
-            itemStream.bits_per_second != null
-              ? itemStream.bits_per_second / 1e6
-              : null,
-          );
-          perCwnd[index].push(
-            itemStream.snd_cwnd != null ? itemStream.snd_cwnd / 1024.0 : null,
-          );
-          perRtt[index].push(
-            itemStream.rtt != null ? itemStream.rtt / 1000.0 : null,
-          );
-          perAux[index].push(
-            itemStream.retransmits != null ? itemStream.retransmits : null,
-          );
-        }
-      } else {
-        let loss = null;
-        if (sum.lost_percent != null) loss = Number(sum.lost_percent);
-        else if (sum.lost_packets != null && Number(sum.packets) > 0) {
-          loss = (Number(sum.lost_packets) / Number(sum.packets)) * 100;
-        } else {
-          const first = (entry.streams && entry.streams[0]) || {};
-          if (first.lost_percent != null) loss = Number(first.lost_percent);
-          else if (first.lost_packets != null && Number(first.packets) > 0) {
-            loss = (Number(first.lost_packets) / Number(first.packets)) * 100;
-          } else loss = 0;
-        }
-        aux.push(loss);
-        for (let index = 0; index < streamCount; index += 1) {
-          const itemStream = (entry.streams && entry.streams[index]) || {};
-          perThroughput[index].push(
-            itemStream.bits_per_second != null
-              ? itemStream.bits_per_second / 1e6
-              : null,
-          );
-          perJitter[index].push(
-            itemStream.jitter_ms != null ? itemStream.jitter_ms : null,
-          );
-          let lostPercent = null;
-          if (itemStream.lost_percent != null) {
-            lostPercent = Number(itemStream.lost_percent);
-          } else if (
-            itemStream.lost_packets != null &&
-            Number(itemStream.packets) > 0
-          ) {
-            lostPercent =
-              (Number(itemStream.lost_packets) / Number(itemStream.packets)) * 100;
-          }
-          perAux[index].push(lostPercent);
-        }
-        let jitterMs = sum.jitter_ms;
-        if (jitterMs == null) {
-          const first = (entry.streams && entry.streams[0]) || {};
-          jitterMs = first.jitter_ms;
-        }
-        let value = Number(jitterMs || 0);
-        if (!Number.isFinite(value) || value <= 0) value = 0.001;
-        jitter.push(value);
-      }
-    });
-
-    function formatTick(value) {
-      const parsed = parseFloat(value);
-      return Number.isFinite(parsed) ? parsed.toFixed(2) : value;
-    }
-
-    function flowDatasets(values, prefix) {
-      return values.map((series, index) => ({
-        label: `${prefix} ${index + 1}`,
-        data: series,
-        borderColor: flowColors[index % flowColors.length],
-        tension: 0.2,
-        borderDash: [6, 4],
-        pointRadius: 0,
-      }));
-    }
-
-    const axesPrimary = {
-      responsive: true,
-      animation: false,
-      scales: {
-        x: {
-          title: { display: true, text: "Time (s)" },
-          grid: { color: "#1e2937" },
-          ticks: { callback: formatTick },
-        },
-        y: {
-          beginAtZero: true,
-          title: { display: true, text: isTcp ? "KB" : "Mbps" },
-          grid: { color: "#1e2937" },
-        },
-      },
-      plugins: { legend: { display: true } },
-    };
-    const axesAux = {
-      responsive: true,
-      animation: false,
-      scales: {
-        x: {
-          title: { display: true, text: "Time (s)" },
-          grid: { color: "#1e2937" },
-          ticks: { callback: formatTick },
-        },
-        y: {
-          beginAtZero: true,
-          title: { display: true, text: isUdp ? "%" : "Count" },
-          grid: { color: "#1e2937" },
-        },
-      },
-      plugins: { legend: { display: true } },
-    };
-    const axesRtt = {
-      responsive: true,
-      animation: false,
-      scales: {
-        x: {
-          title: { display: true, text: "Time (s)" },
-          grid: { color: "#1e2937" },
-          ticks: { callback: formatTick },
-        },
-        y: {
-          beginAtZero: true,
-          title: { display: true, text: "ms" },
-          grid: { color: "#1e2937" },
-        },
-      },
-      plugins: { legend: { display: true } },
-    };
-    const axesCumulative = {
-      responsive: true,
-      animation: false,
-      scales: {
-        x: {
-          title: { display: true, text: "Time (s)" },
-          grid: { color: "#1e2937" },
-          ticks: { callback: formatTick },
-        },
-        y: {
-          beginAtZero: true,
-          title: { display: true, text: "Mbit" },
-          grid: { color: "#1e2937" },
-        },
-      },
-      plugins: { legend: { display: true } },
-    };
-    const axesJitter = {
-      responsive: true,
-      animation: false,
-      scales: {
-        x: {
-          title: { display: true, text: "Time (s)" },
-          grid: { color: "#1e2937" },
-          ticks: { callback: formatTick },
-        },
-        y: {
-          type: "logarithmic",
-          title: { display: true, text: "Jitter (ms, log)" },
-          grid: { color: "#1e2937" },
-        },
-      },
-      plugins: { legend: { display: true } },
-    };
-    const axesThroughput = {
-      responsive: true,
-      animation: false,
-      scales: {
-        x: {
-          title: { display: true, text: "Time (s)" },
-          grid: { color: "#1e2937" },
-          ticks: { callback: formatTick },
-        },
-        y: {
-          beginAtZero: true,
-          title: { display: true, text: "Mbps" },
-          grid: { color: "#1e2937" },
-        },
-      },
-      plugins: { legend: { display: true } },
-    };
-
-    const mainChart = byId("chart-main-1");
-    if (mainChart && window.Chart) {
-      const base = isTcp
-        ? { label: "CWND (KB)", data: cwnd, borderColor: "#3da9fc", tension: 0.2 }
-        : {
-            label: "Throughput (Mbps)",
-            data: throughput,
-            borderColor: "#3da9fc",
-            tension: 0.2,
-          };
-      const overlays = isTcp
-        ? flowDatasets(perCwnd, "Flow CWND")
-        : flowDatasets(perThroughput, "Flow Mbps");
-      new Chart(mainChart, {
-        type: "line",
-        data: {
-          labels: times,
-          datasets: [base].concat(streamCount > 1 ? overlays : []),
-        },
-        options: axesPrimary,
-      });
-    }
-
-    const auxChart = byId("chart-aux");
-    if (auxChart && window.Chart) {
-      const overlays = flowDatasets(
-        perAux,
-        isUdp ? "Flow Loss %" : "Flow Retrans",
-      );
-      new Chart(auxChart, {
-        type: "line",
-        data: {
-          labels: times,
-          datasets: [
-            {
-              label: isUdp ? "Loss %" : "Retrans",
-              data: aux,
-              borderColor: "#f59e0b",
-              tension: 0.2,
-            },
-          ].concat(streamCount > 1 ? overlays : []),
-        },
-        options: axesAux,
-      });
-    }
-
-    const secondaryChart = byId("chart-main-2");
-    if (secondaryChart && window.Chart) {
-      if (isTcp) {
-        const overlays = flowDatasets(perRtt, "Flow RTT");
-        new Chart(secondaryChart, {
-          type: "line",
-          data: {
-            labels: times,
-            datasets: [
-              {
-                label: "RTT (ms)",
-                data: rtt,
-                borderColor: "#10b981",
-                tension: 0.2,
-              },
-            ].concat(streamCount > 1 ? overlays : []),
-          },
-          options: axesRtt,
-        });
-      } else {
-        const overlays = flowDatasets(perJitter, "Flow Jitter");
-        new Chart(secondaryChart, {
-          type: "line",
-          data: {
-            labels: times,
-            datasets: [
-              {
-                label: "Jitter (ms)",
-                data: jitter,
-                borderColor: "#22c55e",
-                tension: 0.2,
-              },
-            ].concat(streamCount > 1 ? overlays : []),
-          },
-          options: axesJitter,
-        });
-      }
-    }
-
-    const cumulativeChart = byId("chart-cum");
-    if (cumulativeChart && window.Chart) {
-      new Chart(cumulativeChart, {
-        type: "line",
-        data: {
-          labels: times,
-          datasets: [
-            {
-              label: "Cumulative Bits (Mbit)",
-              data: cumulativeBits,
-              borderColor: "#a78bfa",
-              tension: 0.2,
-            },
-          ],
-        },
-        options: axesCumulative,
-      });
-    }
-
-    if (isTcp) {
-      const throughputChart = byId("chart-tput-tcp");
-      if (throughputChart && window.Chart) {
-        const overlays = flowDatasets(perThroughput, "Flow Mbps");
-        new Chart(throughputChart, {
-          type: "line",
-          data: {
-            labels: times,
-            datasets: [
-              {
-                label: "Throughput (Mbps)",
-                data: throughput,
-                borderColor: "#3da9fc",
-                tension: 0.2,
-              },
-            ].concat(streamCount > 1 ? overlays : []),
-          },
-          options: axesThroughput,
-        });
-      }
-    }
-  });
-}
-
-function plotPing(item) {
-  const result = item.results;
-  let html = '<div class="results-grid">';
-  html += metricItem(
-    "Packets",
-    `${result.packets_received} / ${result.packets_transmitted}`,
-  );
-  html += metricItem("Loss", `${fmt(result.packet_loss_percent)} %`);
-  html += metricItem("Reachable", result.reachable ? "Yes" : "No");
-  html += metricItem("RTT min", `${fmt(result.rtt_min_ms)} ms`);
-  html += metricItem("RTT avg", `${fmt(result.rtt_avg_ms)} ms`);
-  html += metricItem("RTT max", `${fmt(result.rtt_max_ms)} ms`);
-  html += metricItem("RTT mdev", `${fmt(result.rtt_mdev_ms)} ms`);
-  html += "</div>";
-  openModal(
-    `Ping Results - ${item.payload.src} -> ${item.payload.dst}`,
-    html,
-  );
-}
-
-function plotHping3(item) {
-  const result = item.results;
-  let metricsHtml = '<div class="results-grid">';
-  metricsHtml += metricItem(
-    "Packets",
-    `${result.packets_received} / ${result.packets_transmitted}`,
-  );
-  metricsHtml += metricItem("Loss", `${fmt(result.packet_loss_percent)} %`);
-  metricsHtml += metricItem("Reachable", result.reachable ? "Yes" : "No");
-  metricsHtml += metricItem("RTT min", `${fmt(result.rtt_min_ms)} ms`);
-  metricsHtml += metricItem("RTT avg", `${fmt(result.rtt_avg_ms)} ms`);
-  metricsHtml += metricItem("RTT max", `${fmt(result.rtt_max_ms)} ms`);
-  metricsHtml += "</div>";
-
-  const chartsHtml =
-    '<div class="chart-grid">' +
-    '<div class="chart-container"><canvas id="chart-hping-rtt"></canvas></div>' +
-    '<div class="chart-container"><canvas id="chart-hping-cum"></canvas></div>' +
-    "</div>";
-  openModal(
-    `hping3 Results - ${item.payload.src} -> ${item.payload.dst}`,
-    metricsHtml + chartsHtml,
-  );
-
-  requestAnimationFrame(() => {
-    const labels = (result.seq || []).map(String);
-    newChart("chart-hping-rtt", "line", labels, [
-      {
-        label: "RTT (ms)",
-        data: result.rtt_ms || [],
-        borderColor: "#3da9fc",
-        tension: 0.2,
-        pointRadius: 2,
-      },
-    ]);
-    newChart("chart-hping-cum", "line", labels, [
-      {
-        label: "Cumulative Mbit",
-        data: result.cumulative_mbit || [],
-        borderColor: "#22c55e",
-        tension: 0.2,
-        pointRadius: 2,
-      },
-    ]);
-  });
-}
-
-function newChart(canvasId, type, labels, datasets) {
-  const canvas = byId(canvasId);
-  if (!canvas || !window.Chart) return null;
-  return new Chart(canvas, {
-    type,
-    data: { labels, datasets },
-    options: {
-      responsive: true,
-      animation: false,
-      plugins: { legend: { display: true } },
-      scales: {
-        x: { title: { display: true, text: "Time (s)" }, grid: { color: "#1e2937" } },
-        y: { grid: { color: "#1e2937" } },
-      },
-    },
-  });
-}
-
-function metricItem(label, value) {
-  return `<div class="result-metric"><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(String(value))}</dd></div>`;
-}
-
-function fmt(value) {
-  if (value === null || value === undefined || value !== value) return "-";
-  const number = Number(value);
-  return Number.isFinite(number) ? number.toFixed(2) : String(value);
-}
-
-function fmtBytes(bytes) {
-  if (bytes === null || bytes === undefined) return "-";
-  const number = Number(bytes);
-  if (!Number.isFinite(number)) return "-";
-  if (number >= 1e9) return `${(number / 1e9).toFixed(2)} GB`;
-  if (number >= 1e6) return `${(number / 1e6).toFixed(2)} MB`;
-  if (number >= 1e3) return `${(number / 1e3).toFixed(2)} KB`;
-  return `${number} B`;
+  plotResult(item.kind, item);
 }
 
 queueInit();
 
-export { jqAdd, jqStartOne };
+export { jqAdd, jqStartNow, jqStartOne };

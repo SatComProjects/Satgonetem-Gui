@@ -6,14 +6,30 @@ from .. import schemas
 from ..dependencies import get_services
 from ..services.container import ApplicationServices
 
-router = APIRouter(tags=["routing"])
+router = APIRouter(
+    tags=["routing"],
+    responses=schemas.error_responses(404, 409, 422, 500),
+)
+
+# The blocking status read is declared with ``def`` so FastAPI runs it in its
+# threadpool. Mutating handlers stay ``async def`` because the service offloads
+# Docker/gRPC work with ``asyncio.to_thread``.
 
 
 @router.get("/api/routing/status", response_model=schemas.RoutingStatusResponse)
-async def api_routing_status(
+def api_routing_status(
     services: ApplicationServices = Depends(get_services),
 ) -> schemas.RoutingStatusResponse:
     return schemas.RoutingStatusResponse(**services.routing.status())
+
+
+@router.get("/api/routing/path", response_model=schemas.RoutingPathResponse)
+def api_routing_path(
+    src: str,
+    dst: str,
+    services: ApplicationServices = Depends(get_services),
+) -> schemas.RoutingPathResponse:
+    return schemas.RoutingPathResponse(**services.routing.path(src, dst))
 
 
 @router.post("/api/routing/apply", response_model=schemas.OperationResponse)

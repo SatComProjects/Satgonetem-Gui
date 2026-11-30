@@ -3,6 +3,7 @@
 This is the only module that imports concrete traffic-flow classes.
 """
 
+import logging
 from typing import Any
 
 from satgonetem.traffic import (
@@ -25,6 +26,8 @@ from ..serializers import (
 )
 from ..services.ports import TrafficPoll
 
+logger = logging.getLogger(__name__)
+
 
 class SatGoNetemTrafficAdapter:
     """Concrete adapter for iperf3, ping, and hping3 flows."""
@@ -35,6 +38,14 @@ class SatGoNetemTrafficAdapter:
             "ping": self._poll_ping,
             "hping3": self._poll_hping3,
         }
+        self._flow_topologies: dict[int, Any] = {}
+
+    def register_flow(self, topology: Any, flow: Any) -> None:
+        """Register a GUI flow so core container stop cleans it up."""
+        active = getattr(topology, "_active_flows", None)
+        if isinstance(active, list):
+            active.append(flow)
+            self._flow_topologies[id(flow)] = topology
 
     def start_iperf3(
         self,
@@ -108,25 +119,51 @@ class SatGoNetemTrafficAdapter:
         if callable(stop):
             stop()
 
+    def release(self, flow: Any) -> None:
+        """Release the core result object retained by a finished flow."""
+        discard = getattr(flow, "discard_result", None)
+        if callable(discard):
+            discard()
+        topology = self._flow_topologies.pop(id(flow), None)
+        active = getattr(topology, "_active_flows", None)
+        if isinstance(active, list):
+            try:
+                active.remove(flow)
+            except ValueError:
+                pass
+
     @staticmethod
     def _poll_iperf3(flow: Iperf3Flow) -> TrafficPoll:
         status = flow.status()
         if status == FlowStatus.RUNNING:
             return TrafficPoll("running")
         if status == FlowStatus.DONE:
-            result = flow.results()
-            intervals = getattr(result, "_data", {}).get("intervals", [])
-            return TrafficPoll(
-                "done",
-                results=serialize_iperf3_results(result, intervals),
-            )
+            try:
+                result = flow.results()
+                raw = getattr(result, "_data", None)
+                if not isinstance(raw, dict):
+                    raise RuntimeError(
+                        "Unsupported Iperf3Results shape: missing interval data."
+                    )
+                intervals = raw.get("intervals")
+                if not isinstance(intervals, list):
+                    raise RuntimeError(
+                        "Unsupported Iperf3Results shape: missing interval data."
+                    )
+                return TrafficPoll(
+                    "done",
+                    results=serialize_iperf3_results(result, intervals),
+                )
+            except Exception as exc:
+                logger.exception("Failed to read iperf3 results.")
+                return TrafficPoll("error", error=str(exc))
         if status == FlowStatus.ERROR:
             try:
                 flow.results()
             except Exception as exc:
                 return TrafficPoll("error", error=str(exc))
             return TrafficPoll("error", error="Unknown error.")
-        return TrafficPoll("unknown")
+        return TrafficPoll("error", error="Unknown flow state.")
 
     @staticmethod
     def _poll_ping(flow: PingFlow) -> TrafficPoll:
@@ -134,14 +171,18 @@ class SatGoNetemTrafficAdapter:
         if status == PingStatus.RUNNING:
             return TrafficPoll("running")
         if status == PingStatus.DONE:
-            return TrafficPoll("done", results=serialize_ping_results(flow.results()))
+            try:
+                return TrafficPoll("done", results=serialize_ping_results(flow.results()))
+            except Exception as exc:
+                logger.exception("Failed to read ping results.")
+                return TrafficPoll("error", error=str(exc))
         if status == PingStatus.ERROR:
             try:
                 flow.results()
             except Exception as exc:
                 return TrafficPoll("error", error=str(exc))
             return TrafficPoll("error", error="Unknown error.")
-        return TrafficPoll("unknown")
+        return TrafficPoll("error", error="Unknown flow state.")
 
     @staticmethod
     def _poll_hping3(flow: Hping3Flow) -> TrafficPoll:
@@ -149,11 +190,15 @@ class SatGoNetemTrafficAdapter:
         if status == Hping3Status.RUNNING:
             return TrafficPoll("running")
         if status == Hping3Status.DONE:
-            return TrafficPoll("done", results=serialize_hping3_results(flow.results()))
+            try:
+                return TrafficPoll("done", results=serialize_hping3_results(flow.results()))
+            except Exception as exc:
+                logger.exception("Failed to read hping3 results.")
+                return TrafficPoll("error", error=str(exc))
         if status == Hping3Status.ERROR:
             try:
                 flow.results()
             except Exception as exc:
                 return TrafficPoll("error", error=str(exc))
             return TrafficPoll("error", error="Unknown error.")
-        return TrafficPoll("unknown")
+        return TrafficPoll("error", error="Unknown flow state.")

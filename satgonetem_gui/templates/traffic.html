@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block head %}
-  <link rel="stylesheet" href="/static/traffic.css">
+  <link rel="stylesheet" href="/static/traffic.css?v=1">
 {% endblock %}
 
 {% block content %}
@@ -11,6 +11,26 @@
   <section class="card traffic-form-card">
     <h3 class="card-title">New Flow</h3>
     <div class="traffic-form">
+      <div class="preset-panel" id="tg-preset-panel" aria-labelledby="tg-preset-title">
+        <span class="preset-title" id="tg-preset-title">Saved presets</span>
+        <div class="form-row">
+          <label for="tg-preset-select">Preset
+            <select id="tg-preset-select">
+              <option value="">Select a preset...</option>
+            </select>
+          </label>
+          <label for="tg-preset-name">Name
+            <input type="text" id="tg-preset-name" maxlength="60" placeholder="e.g. Berlin to Oslo ping">
+          </label>
+        </div>
+        <div class="form-row actions-row">
+          <button type="button" class="button small secondary" id="tg-preset-save">Save preset</button>
+          <button type="button" class="button small secondary" id="tg-preset-apply" disabled>Apply</button>
+          <button type="button" class="button small secondary" id="tg-preset-delete" disabled>Delete</button>
+          <span id="tg-preset-msg" class="muted" aria-live="polite"></span>
+        </div>
+      </div>
+
       <div class="form-row">
         <label>Tool
           <select id="tg-tool">
@@ -21,11 +41,25 @@
         </label>
       </div>
 
-      <div class="form-row">
-        <label>Source
+      <div class="addressability-panel" id="tg-addressability-row">
+        <div class="form-row addressability-head">
+          <label class="inline" for="tg-satellites">
+            <input type="checkbox" id="tg-satellites"
+                   aria-describedby="tg-addressability-count tg-addressability-note"
+                   disabled>
+            Include satellites as traffic endpoints
+          </label>
+          <span class="addressability-count" id="tg-addressability-count">Checking...</span>
+        </div>
+        <p class="addressability-note muted" id="tg-addressability-note" aria-live="polite"></p>
+      </div>
+
+      <div class="form-row endpoint-row">
+        <label for="tg-src">Source
           <select id="tg-src"></select>
         </label>
-        <label>Destination
+        <button type="button" class="button small secondary swap-btn" id="tg-swap" aria-label="Swap source and destination">Swap</button>
+        <label for="tg-dst">Destination
           <select id="tg-dst"></select>
         </label>
       </div>
@@ -124,7 +158,6 @@
               <option value="interval">Interval (-i)</option>
               <option value="fast">--fast</option>
               <option value="faster">--faster</option>
-              <option value="flood">--flood</option>
             </select>
           </label>
           <label id="tg-hping-interval-wrap">Interval
@@ -139,12 +172,12 @@
         </label>
         <button type="button" class="button secondary" id="tg-add-queue">Add to Queue</button>
         <button type="button" class="button" id="tg-run-now">Run Now</button>
-        <span id="tg-msg" class="muted"></span>
+        <span id="tg-msg" class="muted" aria-live="polite"></span>
       </div>
     </div>
   </section>
 
 </div>
 
-<script type="module" src="/static/traffic.js?v=2"></script>
+<script type="module" src="/static/traffic.js?v=21"></script>
 {% endblock %}

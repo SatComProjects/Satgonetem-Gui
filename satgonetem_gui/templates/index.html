@@ -2,10 +2,12 @@
 
 {% block head %}
   <link rel="stylesheet" href="/static/dashboard.css">
+  <link rel="stylesheet" href="/static/simulation.css">
 {% endblock %}
 
 {% block content %}
 <h2 class="page-title">Dashboard</h2>
+<p class="muted" id="dashboard-msg" aria-live="polite"></p>
 
 <div class="dashboard-grid">
 
@@ -37,7 +39,7 @@
   <section class="card" id="card-gonetem">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
       <h3 class="card-title" style="margin:0">Docker Containers</h3>
-      <button id="btn-gonetem">Start</button>
+      <button id="btn-gonetem" type="button">Start</button>
     </div>
     <dl class="stat-list">
       <div class="stat-row">
@@ -50,25 +52,18 @@
     </dl>
   </section>
 
+  <section class="card" id="preflight-card">
+    <div class="preflight-head">
+      <h3 class="card-title">Readiness</h3>
+      <button type="button" class="button small secondary" id="preflight-recheck">Recheck</button>
+    </div>
+    <p class="muted preflight-msg" id="preflight-msg" aria-live="polite">Checking...</p>
+    <div class="preflight-checks" id="preflight-checks"></div>
+  </section>
+
   <section class="card" id="card-simulation">
     <h3 class="card-title">Simulation</h3>
-    <dl class="stat-list">
-      <div class="stat-row">
-        <dt>Status</dt>
-        <dd>
-          <span class="status-dot" id="dot-running"></span>
-          <span id="label-running">Idle</span>
-        </dd>
-      </div>
-      <div class="stat-row">
-        <dt>Current Step</dt>
-        <dd><span id="val-step">-</span></dd>
-      </div>
-      <div class="stat-row">
-        <dt>Current Time</dt>
-        <dd><span id="val-time">-</span></dd>
-      </div>
-    </dl>
+    {% include "_simulation_panel.html" %}
   </section>
 
   <section class="card" id="card-routing-status">
@@ -114,13 +109,13 @@
       </select>
     </div>
     <div class="button-row">
-      <button id="btn-apply">Apply Addressing &amp; Routing</button>
-      <button id="btn-delete">Delete Routing</button>
+      <button id="btn-apply" type="button">Apply Addressing &amp; Routing</button>
+      <button id="btn-delete" type="button">Delete Routing</button>
     </div>
-    <p class="muted" id="routing-msg"></p>
+    <p class="muted" id="routing-msg" aria-live="polite"></p>
   </section>
 
 </div>
 
-<script type="module" src="/static/dashboard.js?v=4"></script>
+<script type="module" src="/static/dashboard.js?v=13"></script>
 {% endblock %}

@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from satgonetem.traffic import PingStatus
 
 from tests.factories import PLANES, PROJECT_NAME, SATELLITES_PER_PLANE, project_payload
 from tests.helpers import wait_for_project_state
@@ -35,7 +36,8 @@ def test_satellites_endpoint(project_client) -> None:
     assert response.status_code == 200
     satellites = response.json()
     assert len(satellites) == PLANES * SATELLITES_PER_PLANE
-    assert {"id", "name", "position"} == set(satellites[0])
+    assert {"id", "name", "position", "shell"} == set(satellites[0])
+    assert satellites[0]["shell"] == "LEO"
     assert set(satellites[0]["position"]) == {"latitude", "longitude", "altitude"}
 
 
@@ -48,6 +50,15 @@ def test_ground_stations_endpoint(project_client) -> None:
     assert len(stations) == 1
     assert stations[0]["name"] == "Gnd100"
     assert stations[0]["city"] == "Berlin"
+    assert stations[0]["position"]["altitude"] == pytest.approx(0.034)
+
+
+def test_topology_lists_support_bounded_pagination(project_client) -> None:
+    """List endpoints accept a bounded limit/offset window."""
+    response = project_client.get("/api/satellites?limit=2&offset=1")
+
+    assert response.status_code == 200
+    assert len(response.json()) == 2
 
 
 def test_links_endpoint(project_client) -> None:
@@ -60,7 +71,36 @@ def test_links_endpoint(project_client) -> None:
     link_types = {link["type"] for link in links}
     assert "InterSatelliteLink" in link_types
     assert "GroundStationLink" in link_types
-    assert all({"src", "dst", "type", "direction", "distance_km"} == set(link) for link in links)
+    assert all(
+        {
+            "src",
+            "dst",
+            "type",
+            "direction",
+            "distance_km",
+            "delay_ms",
+            "capacity_kbps",
+            "is_active",
+            "loss_percent",
+            "jitter_ms",
+        }
+        == set(link)
+        for link in links
+    )
+
+
+def test_links_endpoint_reports_delay_capacity_and_state(project_client) -> None:
+    """Link metrics are usable for explaining throughput and latency."""
+    links = project_client.get("/api/links").json()
+
+    ground = next(link for link in links if link["type"] == "GroundStationLink")
+    assert ground["delay_ms"] > 0
+    assert ground["capacity_kbps"] > 0
+    assert ground["is_active"] is True
+    assert ground["delay_ms"] == pytest.approx(
+        ground["distance_km"] / 299.792458,
+        rel=0.01,
+    )
 
 
 def test_nodes_and_node_detail(project_client) -> None:
@@ -80,6 +120,15 @@ def test_nodes_and_node_detail(project_client) -> None:
     assert ground_response.status_code == 200
     assert ground_response.json()["node"]["type"] == "ground_station"
     assert ground_response.json()["node"]["city"] == "Berlin"
+
+
+@pytest.mark.parametrize("name", ["Satellite", "Sat", "Gnd", "Gndabc", "Sat-1"])
+def test_malformed_node_names_return_404(project_client, name: str) -> None:
+    """Names the core cannot parse are client errors, not 500s."""
+    response = project_client.get(f"/api/nodes/{name}")
+
+    assert response.status_code == 404
+    assert response.json()["ok"] is False
 
 
 def test_unknown_node_returns_404(project_client) -> None:
@@ -107,6 +156,12 @@ def test_project_status_reports_loaded(project_client) -> None:
     assert data["project_name"] == PROJECT_NAME
     assert data["loaded"] is True
     assert data["error"] is None
+    assert data["phase"] == "ready"
+    assert data["progress"] == 100
+    assert data["started_at"] is not None
+    assert data["finished_at"] is not None
+    assert isinstance(data["elapsed_ms"], int)
+    assert data["elapsed_ms"] >= 0
 
 
 def test_routing_status_without_containers(project_client) -> None:
@@ -291,6 +346,9 @@ def test_cancel_api_stops_a_fake_job(project_client, services) -> None:
         def __init__(self) -> None:
             self.stopped = False
 
+        def status(self) -> PingStatus:
+            return PingStatus.RUNNING
+
         def stop(self) -> None:
             self.stopped = True
 
@@ -336,3 +394,101 @@ def test_stop_clears_addressing_without_unloading_project(
     assert response.status_code == 200
     assert routing["addressing_applied"] is False
     assert services.topology.status()["constellation_loaded"] is True
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        (
+            "/api/traffic/iperf3",
+            {"src": "Sat0", "dst": "Sat1", "congestion_control": "bbr; touch /tmp/pwned"},
+        ),
+        (
+            "/api/traffic/iperf3",
+            {"src": "Sat0", "dst": "Sat1", "window_size": "1M; id"},
+        ),
+        (
+            "/api/traffic/hping3",
+            {"src": "Sat0", "dst": "Sat1", "interval": "u10000; id"},
+        ),
+        (
+            "/api/traffic/hping3",
+            {"src": "Sat0", "dst": "Sat1", "rate_type": "flood"},
+        ),
+    ],
+)
+def test_traffic_rejects_shell_injection_before_starting(
+    project_client, path: str, body: dict
+) -> None:
+    """Unsafe traffic options are rejected with 422 at the schema boundary."""
+    response = project_client.post(path, json=body)
+
+    assert response.status_code == 422
+    assert response.json()["ok"] is False
+
+
+def test_traffic_schema_defaults_still_reach_the_service(project_client) -> None:
+    """The documented defaults pass validation and fail later on GoNetEm state."""
+    response = project_client.post(
+        "/api/traffic/iperf3",
+        json={"src": "Sat0", "dst": "Sat1"},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "GoNetEm is not running."
+
+
+def test_simulation_routes_forward_to_the_controller(project_client, services) -> None:
+    """The six transport routes call the matching controller operation."""
+
+    class FakeSimulationController:
+        def __init__(self) -> None:
+            self.calls = []
+            self.running = False
+
+        def simulation_running(self, topology) -> bool:
+            return self.running
+
+        def start_simulation(self, topology) -> None:
+            self.calls.append("start")
+            self.running = True
+
+        def stop_simulation(self, topology) -> None:
+            self.calls.append("stop")
+            self.running = False
+
+        def step_simulation(self, topology) -> None:
+            self.calls.append("step")
+
+        def reset_simulation(self, topology) -> None:
+            self.calls.append("reset")
+
+        def seek_simulation(self, topology, step) -> None:
+            self.calls.append(("seek", step))
+
+        def change_simulation_speed(self, topology, direction) -> None:
+            self.calls.append(("speed", direction))
+
+    controller = FakeSimulationController()
+    services.simulation.controller = controller
+
+    assert project_client.post("/api/simulation/start").status_code == 200
+    blocked = project_client.post("/api/simulation/step")
+    assert blocked.status_code == 409
+    assert project_client.post("/api/simulation/stop").status_code == 200
+    assert project_client.post("/api/simulation/step").status_code == 200
+    assert project_client.post("/api/simulation/reset").status_code == 200
+    assert project_client.post("/api/simulation/seek", json={"step": 12}).status_code == 200
+    assert (
+        project_client.post("/api/simulation/speed", json={"direction": "slower"}).status_code
+        == 200
+    )
+
+    assert controller.calls == [
+        "start",
+        "stop",
+        "step",
+        "reset",
+        ("seek", 12),
+        ("speed", "slower"),
+    ]

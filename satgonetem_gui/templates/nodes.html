@@ -1,13 +1,90 @@
 {% extends "base.html" %}
 
 {% block head %}
-  <link rel="stylesheet" href="/static/nodes.css">
+  <link rel="stylesheet" href="/static/nodes.css?v=2">
+  <link rel="stylesheet" href="/static/topology_health.css?v=1">
 {% endblock %}
 
 {% block content %}
 <h2 class="page-title">Nodes</h2>
 
-<div id="nodes-msg" class="muted" style="margin-bottom: 16px;"></div>
+<div id="nodes-msg" class="muted" style="margin-bottom: 16px;" aria-live="polite"></div>
+
+<section class="card path-card" id="path-card">
+  <div class="path-card-head card-head">
+    <h3 class="card-title">Forwarding Path</h3>
+    <span class="path-source-note">Routing-graph snapshot · not the live forwarding table</span>
+  </div>
+  <form class="path-form" id="path-form">
+    <label>Source<select id="path-src" disabled></select></label>
+    <label>Destination<select id="path-dst" disabled></select></label>
+    <div class="path-form-actions">
+      <button type="submit" class="button small" id="path-trace" disabled>Trace path</button>
+      <button type="button" class="button small secondary" id="path-clear" disabled>Clear</button>
+    </div>
+  </form>
+  <p class="muted path-msg" id="path-msg" aria-live="polite"></p>
+  <p class="path-summary" id="path-summary"></p>
+  <div class="path-table-wrap scroll-panel" id="path-table-wrap" hidden>
+    <table class="path-table data-table">
+      <thead>
+        <tr>
+          <th scope="col">Hop</th>
+          <th scope="col">Link</th>
+          <th scope="col">Type</th>
+          <th scope="col">Distance</th>
+          <th scope="col">Delay</th>
+          <th scope="col">Cumulative</th>
+        </tr>
+      </thead>
+      <tbody id="path-table-body"></tbody>
+    </table>
+  </div>
+  <div class="path-actions" id="path-actions" hidden>
+    <button type="button" class="button small secondary" id="path-copy">Copy path</button>
+    <button type="button" class="button small secondary" id="path-export">Export JSON</button>
+  </div>
+</section>
+
+<section class="card topo-card" id="topology-card" aria-labelledby="topology-card-title">
+  <div class="topo-card-head">
+    <div>
+      <h3 class="card-title" id="topology-card-title">Topology Health</h3>
+      <p class="muted topo-card-hint">Structural checks and portable graph exports.</p>
+    </div>
+    <div class="topo-export-actions" role="group" aria-label="Topology exports">
+      <button type="button" class="button small secondary" id="topology-export-json" data-topology-export="json" disabled>Export JSON</button>
+      <button type="button" class="button small secondary" id="topology-export-dot" data-topology-export="dot" disabled>Export DOT</button>
+      <button type="button" class="button small secondary" id="topology-export-graphml" data-topology-export="graphml" disabled>Export GraphML</button>
+    </div>
+  </div>
+  <p class="muted topo-msg" id="topology-health-msg" aria-live="polite"></p>
+  <p class="topo-summary" id="topology-health-summary"></p>
+  <ul class="topo-checks" id="topology-health-checks"></ul>
+  <p class="muted" id="topology-health-empty" hidden>No structural findings.</p>
+</section>
+
+<div class="node-toolbar toolbar" id="node-toolbar" role="group" aria-label="Filter nodes">
+  <label class="node-search-field" for="node-search">Search
+    <input type="search" id="node-search" placeholder="Name or city" autocomplete="off">
+  </label>
+  <label for="node-type-filter">Type
+    <select id="node-type-filter">
+      <option value="all">All nodes</option>
+      <option value="satellite">Satellites</option>
+      <option value="ground_station">Ground stations</option>
+    </select>
+  </label>
+  <label for="node-sort">Sort
+    <select id="node-sort">
+      <option value="name">Name</option>
+      <option value="city">City</option>
+      <option value="type">Type</option>
+    </select>
+  </label>
+  <label class="node-fav-filter toolbar-check"><input type="checkbox" id="node-favorites-only"> Favorites only</label>
+  <span class="muted node-count toolbar-count" id="node-count" aria-live="polite"></span>
+</div>
 
 <div class="nodes-grid">
 
@@ -27,5 +104,6 @@
 
 </div>
 
-<script type="module" src="/static/nodes.js?v=3"></script>
+<script type="module" src="/static/nodes.js?v=15"></script>
+<script type="module" src="/static/topology_health.js?v=2"></script>
 {% endblock %}

@@ -30,19 +30,64 @@ test("world page shell renders", async ({ page }) => {
 });
 
 
+test("navigation hides Topology, Connectivity, Coverage, Link Budget, Experiments, and Nodes tabs", async ({ page }) => {
+  await page.goto("/");
+
+  for (const href of [
+    "/nodes",
+    "/topology",
+    "/connectivity",
+    "/coverage",
+    "/link-budget",
+    "/experiments",
+  ]) {
+    await expect(page.locator(`nav a[href="${href}"]`)).toBeHidden();
+  }
+  for (const href of ["/", "/world", "/traffic", "/monitor", "/matrix", "/new_project", "/projects"]) {
+    await expect(page.locator(`nav a[href="${href}"]`)).toBeVisible();
+  }
+});
+
+
+test("queue header is a keyboard-accessible button", async ({ page }) => {
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: /Job Queue/ }),
+  ).toBeVisible();
+});
+
+
+test("dashboard exposes accessible simulation transport controls", async ({ page }) => {
+  await page.goto("/");
+
+  await expect(page.locator("#sim-start")).toBeVisible();
+  await expect(page.locator("#sim-step")).toBeVisible();
+  await expect(page.locator("#sim-reset")).toBeVisible();
+  await expect(page.locator("#sim-seek-step")).toBeVisible();
+  await expect(page.locator("#sim-progress")).toHaveAttribute(
+    "role",
+    "progressbar",
+  );
+});
+
+
 test("queue items add and remove by stable ID", async ({ page }) => {
   await page.goto("/traffic");
   await page.waitForLoadState("networkidle");
 
-  await page.evaluate(async () => {
-    const queue = await import("/static/queue.js");
+  const queueUrl = await page.evaluate(() => {
+    const script = document.querySelector('script[src*="/static/queue.js"]');
+    return script ? script.getAttribute("src") : "/static/queue.js";
+  });
+  await page.evaluate(async (url) => {
+    const queue = await import(url);
     queue.jqAdd({
       kind: "ping",
       payload: { src: "Sat0", dst: "Sat1" },
       label: "queue regression",
       delay: 0,
     });
-  });
+  }, queueUrl);
 
   await expect(page.locator(".queue-item")).toHaveCount(1);
   await page.locator('[data-action="remove"]').click();

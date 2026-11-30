@@ -1,4 +1,17 @@
-import { api } from "./api.js";
+import { api } from "./api.js?v=4";
+import { setStatus } from "./dom.js";
+import { mergeStations, removeStationAt } from "./ground_stations_model.js?v=3";
+import {
+  normalizeProjectName,
+  validateGroundNumbers,
+  validateShellNumbers,
+} from "./new_project_model.js?v=2";
+import {
+  formatElapsed,
+  phaseLabel,
+  progressPercent,
+} from "./preflight_model.js?v=1";
+import { runPreflight } from "./preflight_ui.js?v=2";
 
   var shells = [];
   var grounds = [];
@@ -17,6 +30,96 @@ import { api } from "./api.js";
   var progLabel = document.getElementById("create-progress-label");
   var msgEl = document.getElementById("create-msg");
   var gsCountLabel = document.getElementById("gs_count_label");
+  var pendingList = document.getElementById("gs_pending_list");
+  var preflightPanel = document.getElementById("preflight-panel");
+  var preflightChecks = document.getElementById("preflight-checks");
+  var preflightMsg = document.getElementById("preflight-msg");
+  var preflightEstimate = document.getElementById("preflight-estimate");
+  var preflightRun = document.getElementById("preflight-run");
+  var createStatusTitle = document.getElementById("create-status-title");
+
+  function preflightPayload() {
+    return {
+      walker_shells_json: JSON.stringify(shells),
+      ground_objects_properties_json: JSON.stringify(grounds),
+    };
+  }
+
+  async function refreshPreflight() {
+    if (!preflightChecks) return null;
+    if (preflightPanel) preflightPanel.style.display = "block";
+    if (preflightRun) preflightRun.disabled = true;
+    try {
+      return await runPreflight(
+        {
+          checksElement: preflightChecks,
+          msgElement: preflightMsg,
+          estimateElement: preflightEstimate,
+        },
+        preflightPayload(),
+      );
+    } catch (error) {
+      setStatus(
+        preflightMsg,
+        "Readiness check failed: " + String(error.message || error),
+        true,
+      );
+      return null;
+    } finally {
+      if (preflightRun) preflightRun.disabled = false;
+    }
+  }
+
+  function applyProjectStatus(status) {
+    if (!status) return;
+    if (progLabel) progLabel.textContent = phaseLabel(status.phase);
+    if (progText) progText.textContent = formatElapsed(status.elapsed_ms);
+    if (createStatusTitle) {
+      createStatusTitle.textContent =
+        status.phase === "ready"
+          ? "Project Ready"
+          : status.phase === "error"
+            ? "Project Failed"
+            : "Creating Project...";
+    }
+    if (!progFill) return;
+    const percent = progressPercent(status.progress);
+    if (percent === null) {
+      progFill.classList.add("indeterminate");
+      progFill.style.width = "100%";
+    } else {
+      progFill.classList.remove("indeterminate");
+      progFill.style.width = percent + "%";
+    }
+  }
+
+  function renderPendingStations() {
+    if (!pendingList) return;
+    pendingList.innerHTML = "";
+    pendingStations.forEach(function (station, idx) {
+      var li = document.createElement("li");
+      var label = document.createElement("span");
+      var name = station.name || "Station " + (station.index ?? idx + 1);
+      label.textContent =
+        name +
+        " (" +
+        station.latitude +
+        ", " +
+        station.longitude +
+        ")";
+      var remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "button";
+      remove.textContent = "Remove";
+      remove.addEventListener("click", function () {
+        pendingStations = removeStationAt(pendingStations, idx);
+        updateGsLabel();
+      });
+      li.appendChild(label);
+      li.appendChild(remove);
+      pendingList.appendChild(li);
+    });
+  }
 
   function updateGsLabel() {
     if (pendingStations.length === 0) {
@@ -24,6 +127,7 @@ import { api } from "./api.js";
     } else {
       gsCountLabel.textContent = pendingStations.length + " station(s) selected";
     }
+    renderPendingStations();
   }
 
   function renderShells() {
@@ -99,6 +203,11 @@ import { api } from "./api.js";
     var sats = parseInt(document.getElementById("sh_sats_plane").value || "1", 10);
     var incl = parseFloat(document.getElementById("sh_incl").value || "0");
     var rev = parseFloat(document.getElementById("sh_rev").value || "0");
+    var shellError = validateShellNumbers(planes, sats, incl, rev);
+    if (shellError) {
+      alert(shellError);
+      return;
+    }
 
     shells.push({
       type: type,
@@ -139,6 +248,11 @@ import { api } from "./api.js";
     var elev = parseInt(document.getElementById("g_elev").value || "10", 10);
     var maxconn = parseInt(document.getElementById("g_maxconn").value || "3", 10);
     var strat = document.getElementById("g_strategy").value;
+    var groundError = validateGroundNumbers(elev, maxconn);
+    if (groundError) {
+      alert(groundError);
+      return;
+    }
 
     grounds.push({
       identifier: id,
@@ -164,6 +278,7 @@ import { api } from "./api.js";
       fields: Object.fromEntries(fd.entries()),
       shells: shells,
       grounds: grounds,
+      pendingStations: pendingStations.slice(),
       gObj: {
         id: document.getElementById("g_id").value,
         type: document.getElementById("g_type").value,
@@ -188,6 +303,8 @@ import { api } from "./api.js";
 
     shells = backup.shells || [];
     grounds = backup.grounds || [];
+    pendingStations = mergeStations(backup.pendingStations, pendingStations);
+    updateGsLabel();
     renderShells();
     renderGrounds();
 
@@ -284,14 +401,17 @@ import { api } from "./api.js";
     }
   }
 
-  async function waitForProjectReady(projectName, maxAttempts, delayMs) {
+  async function waitForProjectReady(projectName, maxAttempts, delayMs, onStatus) {
     maxAttempts = maxAttempts || 1200;
     delayMs = delayMs || 500;
     var attempts = 0;
+    var transportFailures = 0;
     var lastStatus = null;
     while (attempts < maxAttempts) {
       try {
         lastStatus = await api.get("/api/project/status");
+        transportFailures = 0;
+        if (onStatus) onStatus(lastStatus);
         if (lastStatus.state === "error") {
           var projectError = new Error(lastStatus.error || "Project creation failed");
           projectError.projectFailure = true;
@@ -309,6 +429,15 @@ import { api } from "./api.js";
       } catch (e) {
         if (e && e.projectFailure) {
           throw e;
+        }
+        transportFailures += 1;
+        if (transportFailures >= 5) {
+          var lost = new Error(
+            "Lost contact with the project status endpoint: " +
+              String((e && e.message) || e)
+          );
+          lost.projectFailure = true;
+          throw lost;
         }
       }
       attempts++;
@@ -338,26 +467,44 @@ import { api } from "./api.js";
 
     var fd = new FormData(form);
     var payload = Object.fromEntries(fd.entries());
-    var projectName = payload.name;
+    var projectName = normalizeProjectName(payload.name);
+    payload.name = projectName;
+    if (!projectName) {
+      alert("Project name is required.");
+      return;
+    }
 
     try {
       createBtn.disabled = true;
+      var preflight = await refreshPreflight();
+      if (preflight && preflight.blocking) {
+        if (msgEl) {
+          msgEl.textContent =
+            "Readiness check found a blocking problem. Fix it and run the check again.";
+        }
+        createBtn.disabled = false;
+        return;
+      }
+
       createBox.style.display = "block";
       if (msgEl) msgEl.textContent = "Starting project creation...";
-      if (progLabel) progLabel.textContent = "Constellation";
-      if (progFill) progFill.style.width = "10%";
+      applyProjectStatus({ phase: "validating", progress: 0, elapsed_ms: 0 });
 
       await api.post("/api/project/create", payload);
 
       if (msgEl) msgEl.textContent = "Building constellation topology...";
-      if (progFill) progFill.style.width = "30%";
+      applyProjectStatus({ phase: "building", progress: null });
 
-      await waitForProjectReady(projectName);
+      await waitForProjectReady(projectName, undefined, undefined, applyProjectStatus);
 
-      if (progFill) progFill.style.width = "100%";
+      if (progFill) {
+        progFill.classList.remove("indeterminate");
+        progFill.style.width = "100%";
+      }
       if (msgEl) msgEl.textContent = "Done. Redirecting to dashboard...";
       setTimeout(function () { window.location.href = "/"; }, 1000);
     } catch (err) {
+      if (progFill) progFill.classList.remove("indeterminate");
       if (msgEl) msgEl.textContent = "Error: " + String(err.message || err);
       createBtn.disabled = false;
     }
@@ -374,6 +521,10 @@ import { api } from "./api.js";
     updateGsLabel();
   }
 
+  if (preflightRun) {
+    preflightRun.addEventListener("click", refreshPreflight);
+  }
+
   var formBackupRaw = sessionStorage.getItem("satgonetem_form_backup");
   if (formBackupRaw) {
     try {
@@ -384,11 +535,13 @@ import { api } from "./api.js";
       console.error("Could not restore form backup:", e);
       seedDefaults();
     }
+    refreshPreflight();
   } else {
     var editProject = new URLSearchParams(window.location.search).get("edit");
     if (editProject) {
-      loadProjectConfig(editProject);
+      loadProjectConfig(editProject).then(refreshPreflight);
     } else {
       seedDefaults();
+      refreshPreflight();
     }
   }

@@ -8,9 +8,17 @@ import pytest
     [
         ("/", "Dashboard"),
         ("/new_project", "Create New Project"),
+        ("/projects", "Projects"),
+        ("/connectivity", "Connectivity Matrix"),
+        ("/coverage", "Coverage Analytics"),
+        ("/link-budget", "Link Budget"),
+        ("/experiments", "Experiments"),
         ("/ground_stations", "Select Ground Stations"),
         ("/world", "World View"),
         ("/nodes", "Nodes"),
+        ("/topology", "Network Topology"),
+        ("/monitor", "Traffic Monitor"),
+        ("/matrix", "Traffic Matrix"),
         ("/traffic", "Traffic Generator"),
     ],
 )
@@ -21,6 +29,33 @@ def test_page_routes_render(client, path: str, marker: str) -> None:
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     assert marker in response.text
+
+
+def test_world_plot_controls_keep_an_accessible_name_when_collapsed(client) -> None:
+    """The labelled header does not rely on text removed by the collapsed style."""
+    response = client.get("/world")
+
+    assert response.status_code == 200
+    assert 'role="button" tabindex="0" aria-label="Plot Controls"' in response.text
+    assert 'id="cb-link-usage"' in response.text
+
+
+def test_hidden_navigation_tabs_carry_hidden_attribute(client) -> None:
+    """Topology, Connectivity, Coverage, Link Budget, Experiments, and Nodes tabs are hidden."""
+    response = client.get("/")
+
+    assert response.status_code == 200
+    for href in (
+        "/nodes",
+        "/topology",
+        "/connectivity",
+        "/coverage",
+        "/link-budget",
+        "/experiments",
+    ):
+        assert f'<a href="{href}" hidden' in response.text
+    for href in ("/", "/world", "/traffic", "/monitor", "/matrix", "/new_project", "/projects"):
+        assert f'<a href="{href}" hidden' not in response.text
 
 
 def test_api_documentation_is_available(client) -> None:
@@ -45,6 +80,23 @@ def test_openapi_schema_contains_all_public_routes(client) -> None:
         "/api/project/config",
         "/api/project/load",
         "/api/project/save",
+        "/api/project/save-to",
+        "/api/project/save-in-place",
+        "/api/projects",
+        "/api/links/usage",
+        "/api/diagnostics/connectivity",
+        "/api/diagnostics/connectivity/{job_id}",
+        "/api/diagnostics/connectivity/{job_id}/export",
+        "/api/analysis/coverage",
+        "/api/analysis/link-budget",
+        "/api/topology/health",
+        "/api/topology/export",
+        "/api/topology/snapshots",
+        "/api/topology/compare",
+        "/api/experiments",
+        "/api/experiments/{run_id}",
+        "/api/experiments/{run_id}/artifacts/{name}",
+        "/api/experiments/{run_id}/metrics",
         "/api/satellites",
         "/api/ground_stations",
         "/api/links",
@@ -61,5 +113,8 @@ def test_openapi_schema_contains_all_public_routes(client) -> None:
         "/api/traffic/hping3",
         "/api/traffic/status",
         "/api/traffic/cancel",
+        "/api/traffic/matrix",
+        "/api/traffic/matrix/{job_id}",
+        "/api/traffic/matrix/{job_id}/export",
     }
     assert expected.issubset(paths)

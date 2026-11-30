@@ -1,4 +1,13 @@
-import { api } from "./api.js";
+import { api, ApiError } from "./api.js?v=4";
+import { byId, setStatus } from "./dom.js";
+import { initSimulationControls } from "./simulation_controls.js?v=2";
+import { linkWidth, usageColor } from "./links_model.js?v=1";
+import { linkKey } from "./path_model.js?v=1";
+import { createWorldCoverage } from "./world_coverage.js?v=1";
+import { createWorldInspector } from "./world_inspector.js?v=1";
+import { createWorldPath } from "./world_path.js?v=1";
+import { createWorldUsage } from "./world_usage.js?v=1";
+import { deepLinkNode, describeGroundStation, describeSatellite, hasPosition, linkCategory } from "./world_model.js?v=3";
 
 const SAT_COLOR = Cesium.Color.fromCssColorString("#3b82f6");
 const GS_CONN_COLOR = Cesium.Color.fromCssColorString("#22c55e");
@@ -8,73 +17,37 @@ const LINK_COLORS = {
     orbital: Cesium.Color.fromCssColorString("#1e40af").withAlpha(0.75),
     adjacent: Cesium.Color.fromCssColorString("#dc2626").withAlpha(0.75),
 };
+const INACTIVE_LINK_COLOR = Cesium.Color.fromCssColorString("#ef4444");
 
 let viewer = null;
 const linkCollections = { gsl: null, orbital: null, adjacent: null };
 const satEntities = {};
 const gsEntities = {};
 const nodePositions = new Map();
-
-const vis = {
-    satellites: true,
-    groundStations: true,
-    gsl: false,
-    orbital: false,
-    adjacent: false,
-};
-
-const coverageEntities = {};
-
-// Stores the most-recent lat/lon/alt for each satellite so coverage
-// circles can be created immediately when the checkbox is toggled,
-// without waiting for the next 2-second poll.
+const nodeInfo = new Map();
 const satPositions = {};
+const vis = { satellites: true, groundStations: true, gsl: false, orbital: false, adjacent: false };
 
-const coverage = {
-    enabled: false,
-    elevationDeg: 10,
-    opacity: 0.40,
-    selectedSat: null,
-};
+let coverage = null;
+let inspector = null;
+let worldPath = null;
+let usage = null;
 
-/**
- * Convert geographic coordinates to a Cesium Cartesian3 position.
- *
- * @param {number} lat - Latitude in degrees.
- * @param {number} lon - Longitude in degrees.
- * @param {number} altKm - Altitude in kilometres.
- * @returns {Cesium.Cartesian3}
- */
+let lastLinks = [];
+let pollTimer = null;
+let clickHandler = null;
+let worldDisposed = false;
+let pendingDeepLink = deepLinkNode(window.location.search);
+
+/** Convert geographic coordinates to a Cesium Cartesian3 position. */
 function toCartesian(lat, lon, altKm) {
     return Cesium.Cartesian3.fromDegrees(lon, lat, (altKm || 0) * 1000);
 }
 
-/**
- * Classify a link into one of the three display categories.
- *
- * @param {{type: string, direction: string}} link
- * @returns {"gsl"|"orbital"|"adjacent"}
- */
-function classifyLink(link) {
-    const t = (link.type || "").toLowerCase();
-    if (t.includes("groundstation") || t.includes("userterm")) {
-        return "gsl";
-    }
-    if ((link.direction || "").toUpperCase() === "ADJACENT") {
-        return "adjacent";
-    }
-    return "orbital";
-}
-
-/**
- * Build the set of ground station names that have at least one active GSL.
- *
- * @param {Array} links
- * @returns {Set<string>}
- */
+/** Names of ground stations that have at least one GSL. */
 function connectedGsNames(links) {
     const connected = new Set();
-    links.forEach(lk => {
+    links.forEach((lk) => {
         const t = (lk.type || "").toLowerCase();
         if (t.includes("groundstation") || t.includes("userterm")) {
             connected.add(lk.src);
@@ -84,119 +57,7 @@ function connectedGsNames(links) {
     return connected;
 }
 
-/**
- * Calculate the coverage circle radius on Earth's surface.
- *
- * Standard satellite geometry: in the triangle (Earth center, ground point,
- * satellite), the elevation angle at the ground point gives:
- *   sin(rho) = Re * cos(el) / (Re + h)
- *   lambda   = pi/2 - el - rho
- *   R        = Re * lambda
- *
- * @param {number} altKm - Satellite altitude in kilometres.
- * @param {number} elevationDeg - Minimum elevation angle in degrees.
- * @returns {number} Coverage radius in metres.
- */
-function coverageRadiusMeters(altKm, elevationDeg) {
-    const RE = 6371.0;
-    const elRad = elevationDeg * Math.PI / 180;
-    const sinRho = RE * Math.cos(elRad) / (RE + altKm);
-    const rhoRad = Math.asin(Math.min(1, sinRho));
-    const lambdaRad = Math.PI / 2 - elRad - rhoRad;
-    return Math.max(0, RE * 1000 * lambdaRad);
-}
-
-/**
- * Return the effective fill opacity for a coverage circle.
- * When a satellite is selected, non-selected circles are dimmed to 15%.
- *
- * @param {string} satName
- * @returns {number} Opacity in [0, 1].
- */
-function getEffectiveOpacity(satName) {
-    if (coverage.selectedSat === null) return coverage.opacity;
-    return satName === coverage.selectedSat ? coverage.opacity : coverage.opacity * 0.15;
-}
-
-/**
- * Create or update the coverage circle Cesium entity for a satellite.
- * The entity is always kept in sync with the satellite position; its
- * visibility is controlled separately via coverage.enabled.
- *
- * @param {string} satName
- * @param {number} latDeg
- * @param {number} lonDeg
- * @param {number} altKm
- */
-function updateCoverageCircle(satName, latDeg, lonDeg, altKm) {
-    const radius = coverageRadiusMeters(altKm, coverage.elevationDeg);
-    const opacity = getEffectiveOpacity(satName);
-    const groundPos = Cesium.Cartesian3.fromDegrees(lonDeg, latDeg, 0);
-
-    if (coverageEntities[satName]) {
-        const c = coverageEntities[satName];
-        c.entity.position = groundPos;
-        c.entity.ellipse.semiMajorAxis = radius;
-        c.entity.ellipse.semiMinorAxis = radius;
-        c.entity.ellipse.material = Cesium.Color.YELLOW.withAlpha(opacity);
-        c.entity.show = coverage.enabled;
-        c.altKm = altKm;
-    } else {
-        const entity = viewer.entities.add({
-            position: groundPos,
-            ellipse: {
-                semiMajorAxis: radius,
-                semiMinorAxis: radius,
-                material: Cesium.Color.YELLOW.withAlpha(opacity),
-                height: 0,
-                outline: true,
-                outlineColor: Cesium.Color.ORANGE.withAlpha(Math.min(1, opacity * 2)),
-            },
-            show: coverage.enabled,
-        });
-        coverageEntities[satName] = { entity, altKm };
-    }
-}
-
-/**
- * Show or hide all coverage circle entities based on coverage.enabled.
- */
-function applyCoverageVisibility() {
-    Object.values(coverageEntities).forEach(c => {
-        c.entity.show = coverage.enabled;
-    });
-    viewer.scene.requestRender();
-}
-
-/**
- * Recalculate and apply fill opacity for every coverage circle.
- * Called when the opacity slider changes or a satellite is selected/deselected.
- */
-function applyCoverageOpacity() {
-    Object.entries(coverageEntities).forEach(([name, c]) => {
-        const op = getEffectiveOpacity(name);
-        c.entity.ellipse.material = Cesium.Color.YELLOW.withAlpha(op);
-        c.entity.ellipse.outlineColor = Cesium.Color.ORANGE.withAlpha(Math.min(1, op * 2));
-    });
-    viewer.scene.requestRender();
-}
-
-/**
- * Recalculate and apply coverage radii for all circles.
- * Called when the elevation slider changes.
- */
-function applyCoverageElevation() {
-    Object.entries(coverageEntities).forEach(([name, c]) => {
-        const radius = coverageRadiusMeters(c.altKm, coverage.elevationDeg);
-        c.entity.ellipse.semiMajorAxis = radius;
-        c.entity.ellipse.semiMinorAxis = radius;
-    });
-    viewer.scene.requestRender();
-}
-
-/**
- * Initialise the Cesium viewer and the per-type polyline collections.
- */
+/** Initialise the Cesium viewer and the per-type polyline collections. */
 function initCesium() {
     viewer = new Cesium.Viewer("world", {
         baseLayer: new Cesium.ImageryLayer(
@@ -207,24 +68,17 @@ function initCesium() {
                 tileMatrixSetID: "GoogleMapsCompatible_Level8",
                 maximumLevel: 8,
                 credit: new Cesium.Credit("Imagery from NASA GIBS"),
-            })
+            }),
         ),
         terrainProvider: new Cesium.EllipsoidTerrainProvider(),
-        baseLayerPicker: false,
-        geocoder: false,
-        homeButton: false,
-        navigationHelpButton: false,
-        animation: false,
-        timeline: false,
-        sceneModePicker: false,
-        infoBox: true,
-        requestRenderMode: true,
+        baseLayerPicker: false, geocoder: false, homeButton: false,
+        navigationHelpButton: false, animation: false, timeline: false,
+        sceneModePicker: false, infoBox: true, requestRenderMode: true,
         maximumRenderTimeChange: Infinity,
     });
-
     viewer.scene.globe.depthTestAgainstTerrain = true;
 
-    Object.keys(linkCollections).forEach(key => {
+    Object.keys(linkCollections).forEach((key) => {
         const col = viewer.scene.primitives.add(new Cesium.PolylineCollection());
         col.show = vis[key];
         linkCollections[key] = col;
@@ -232,85 +86,99 @@ function initCesium() {
 }
 
 /**
- * Sync satellite entities with the fetched data.
- * Creates new entities, updates positions of existing ones, removes stale ones.
- * Coverage circles are maintained in parallel for every satellite.
- *
- * @param {Array} satellites
+ * Sync satellite entities: create, move, and remove. Coverage circles are
+ * maintained in parallel for every positioned satellite.
  */
 function updateSatellites(satellites) {
     const seen = new Set();
-    satellites.forEach(sat => {
-        const p = sat.position;
+    satellites.forEach((sat) => {
+        const p = sat.position || {};
+        if (!hasPosition(p)) {
+            if (satEntities[sat.name]) {
+                viewer.entities.remove(satEntities[sat.name]);
+                delete satEntities[sat.name];
+            }
+            nodePositions.delete(sat.name);
+            nodeInfo.delete(sat.name);
+            delete satPositions[sat.name];
+            coverage.removeSatellite(sat.name);
+            return;
+        }
         const pos = toCartesian(p.latitude, p.longitude, p.altitude);
+        const description = describeSatellite(sat.name, p);
         nodePositions.set(sat.name, pos);
+        nodeInfo.set(sat.name, { name: sat.name, type: "satellite", city: null, position: p });
         seen.add(sat.name);
 
         if (satEntities[sat.name]) {
             satEntities[sat.name].position = pos;
             satEntities[sat.name].show = vis.satellites;
+            satEntities[sat.name].description = description;
         } else {
             satEntities[sat.name] = viewer.entities.add({
                 name: sat.name,
                 position: pos,
-                point: {
-                    pixelSize: 5,
-                    color: SAT_COLOR,
-                },
-                description: `<b>${sat.name}</b><br>Lat: ${p.latitude.toFixed(2)}<br>Lon: ${p.longitude.toFixed(2)}<br>Alt: ${p.altitude.toFixed(0)} km`,
+                point: { pixelSize: 5, color: SAT_COLOR },
+                description,
                 show: vis.satellites,
             });
         }
 
         satPositions[sat.name] = { latDeg: p.latitude, lonDeg: p.longitude, altKm: p.altitude };
-        updateCoverageCircle(sat.name, p.latitude, p.longitude, p.altitude);
+        coverage.updateCoverageCircle(sat.name, p.latitude, p.longitude, p.altitude);
     });
 
-    Object.keys(satEntities).forEach(name => {
+    Object.keys(satEntities).forEach((name) => {
         if (!seen.has(name)) {
             viewer.entities.remove(satEntities[name]);
             delete satEntities[name];
             nodePositions.delete(name);
+            nodeInfo.delete(name);
             delete satPositions[name];
-
-            if (coverageEntities[name]) {
-                viewer.entities.remove(coverageEntities[name].entity);
-                delete coverageEntities[name];
-            }
+            coverage.removeSatellite(name);
         }
     });
+    coverage.retainSelection(seen);
 }
 
 /**
- * Sync ground station entities with the fetched data.
- * Color is green for connected stations and red for disconnected ones.
- *
- * @param {Array} groundStations
- * @param {Set<string>} connected - Names of stations with at least one active link.
+ * Sync ground station entities: green when linked, red when disconnected.
+ * @param {Set<string>} connected - Names of stations with at least one link.
  */
 function updateGroundStations(groundStations, connected) {
     const seen = new Set();
-    groundStations.forEach(gs => {
-        const p = gs.position;
+    groundStations.forEach((gs) => {
+        const p = gs.position || {};
+        if (!hasPosition(p)) {
+            if (gsEntities[gs.name]) {
+                viewer.entities.remove(gsEntities[gs.name]);
+                delete gsEntities[gs.name];
+            }
+            nodePositions.delete(gs.name);
+            nodeInfo.delete(gs.name);
+            return;
+        }
         const pos = toCartesian(p.latitude, p.longitude, p.altitude);
+        const linked = connected.has(gs.name);
+        const description = describeGroundStation(gs.name, gs.city, p, linked);
         nodePositions.set(gs.name, pos);
+        nodeInfo.set(gs.name, {
+            name: gs.name, type: "ground_station", city: gs.city || null, position: p,
+        });
         seen.add(gs.name);
-
-        const color = connected.has(gs.name) ? GS_CONN_COLOR : GS_DISC_COLOR;
-        const city = gs.city ? ` (${gs.city})` : "";
-        const statusText = connected.has(gs.name) ? "Connected" : "Disconnected";
 
         if (gsEntities[gs.name]) {
             gsEntities[gs.name].position = pos;
-            gsEntities[gs.name].point.color = color;
+            gsEntities[gs.name].point.color = linked ? GS_CONN_COLOR : GS_DISC_COLOR;
             gsEntities[gs.name].show = vis.groundStations;
+            gsEntities[gs.name].description = description;
         } else {
             gsEntities[gs.name] = viewer.entities.add({
                 name: gs.name,
                 position: pos,
                 point: {
                     pixelSize: 8,
-                    color: color,
+                    color: linked ? GS_CONN_COLOR : GS_DISC_COLOR,
                     outlineColor: Cesium.Color.WHITE,
                     outlineWidth: 1,
                 },
@@ -324,110 +192,125 @@ function updateGroundStations(groundStations, connected) {
                     pixelOffset: new Cesium.Cartesian2(0, -18),
                     show: true,
                 },
-                description: `<b>${gs.name}${city}</b><br>Lat: ${p.latitude.toFixed(2)}<br>Lon: ${p.longitude.toFixed(2)}<br>Status: ${statusText}`,
+                description,
                 show: vis.groundStations,
             });
         }
     });
 
-    Object.keys(gsEntities).forEach(name => {
+    Object.keys(gsEntities).forEach((name) => {
         if (!seen.has(name)) {
             viewer.entities.remove(gsEntities[name]);
             delete gsEntities[name];
             nodePositions.delete(name);
+            nodeInfo.delete(name);
         }
     });
 }
 
-/**
- * Rebuild the polyline primitives for all link types from the fetched links.
- * Clears each collection then re-populates it.
- *
- * @param {Array} links
- */
+/** Rebuild every link polyline collection from the fetched links. */
 function updateLinks(links) {
-    Object.values(linkCollections).forEach(col => col.removeAll());
+    lastLinks = Array.isArray(links) ? links : [];
+    Object.values(linkCollections).forEach((col) => col.removeAll());
 
-    links.forEach(lk => {
-        const ltype = classifyLink(lk);
+    const hasPath = worldPath.hasPath();
+    const isolationNode = inspector.getIsolationNode();
+    lastLinks.forEach((lk) => {
+        const ltype = linkCategory(lk);
         const col = linkCollections[ltype];
         const src = nodePositions.get(lk.src);
         const dst = nodePositions.get(lk.dst);
         if (!src || !dst) return;
 
+        const key = linkKey(lk.src, lk.dst);
+        const onPath = hasPath && worldPath.isOnPath(key);
+        const dim = hasPath && !onPath;
+        const isolated =
+            Boolean(isolationNode) && lk.src !== isolationNode && lk.dst !== isolationNode;
+        const inactive = lk.is_active === false;
+        let baseColor;
+        if (inactive) {
+            baseColor = INACTIVE_LINK_COLOR;
+        } else if (usage.isEnabled()) {
+            const ratio = usage.isAvailable() ? usage.utilizationFor(key) : null;
+            baseColor = Cesium.Color.fromCssColorString(usageColor(ratio));
+        } else {
+            baseColor = LINK_COLORS[ltype];
+        }
+        const alpha = isolated ? 0.05 : dim ? 0.10 : onPath ? 1.0 : inactive ? 0.55 : 0.75;
         col.add({
             positions: [src, dst],
-            width: 1.0,
-            material: Cesium.Material.fromType("Color", { color: LINK_COLORS[ltype] }),
+            width: inactive ? 1.0 : onPath ? 4.0 : linkWidth(lk.capacity_kbps),
+            material: Cesium.Material.fromType("Color", {
+                color: baseColor.withAlpha(alpha),
+            }),
         });
     });
 
     viewer.scene.requestRender();
 }
 
-/**
- * Fetch satellites, ground stations, and links from the API, then update the view.
- */
+function showWorldMsg(text, isError = false) {
+    setStatus(byId("world-msg"), text, isError);
+}
+
+/** Fetch satellites, ground stations, and links, then update the view. */
 async function updateWorld() {
     try {
         const [satellites, groundStations, links] = await Promise.all([
-            api.get("/api/satellites"),
-            api.get("/api/ground_stations"),
-            api.get("/api/links"),
+            api.getAll("/api/satellites"),
+            api.getAll("/api/ground_stations"),
+            api.getAll("/api/links"),
         ]);
 
         if (!Array.isArray(satellites) || !Array.isArray(groundStations)) return;
         const linkArr = Array.isArray(links) ? links : [];
-
         const connected = connectedGsNames(linkArr);
 
-        // Satellites and ground stations must be updated before links
-        // so nodePositions contains fresh positions when link endpoints are resolved.
+        // Nodes must be updated before links so nodePositions is fresh.
         updateSatellites(satellites);
         updateGroundStations(groundStations, connected);
         updateLinks(linkArr);
+        const selected = inspector.getSelectedNode();
+        if (selected && !inspector.hasNode(selected)) {
+            inspector.clear();
+        } else if (selected) {
+            inspector.render();
+        }
+        showWorldMsg(
+            satellites.length || groundStations.length || linkArr.length ? "" : "No project data is available yet.",
+        );
+        if (pendingDeepLink) {
+            const wanted = pendingDeepLink;
+            pendingDeepLink = null;
+            if (inspector.hasNode(wanted)) {
+                inspector.select(wanted);
+            } else {
+                showWorldMsg(`Node not found: ${wanted}`, true);
+            }
+        }
     } catch (err) {
         console.error("World update error:", err);
+        if (err instanceof ApiError && err.status === 404) {
+            showWorldMsg("No project is loaded.");
+        } else {
+            showWorldMsg(`World view refresh failed: ${err.message || "network error"}`, true);
+        }
     }
 }
 
-/**
- * Propagate the current vis state to all entities and primitives.
- */
+/** Propagate the current vis state to all entities and primitives. */
 function applyVisibility() {
-    Object.values(satEntities).forEach(e => { e.show = vis.satellites; });
-    Object.values(gsEntities).forEach(e => { e.show = vis.groundStations; });
+    Object.values(satEntities).forEach((e) => { e.show = vis.satellites; });
+    Object.values(gsEntities).forEach((e) => { e.show = vis.groundStations; });
     linkCollections.gsl.show = vis.gsl;
     linkCollections.orbital.show = vis.orbital;
     linkCollections.adjacent.show = vis.adjacent;
     viewer.scene.requestRender();
 }
 
-/**
- * Toggle the plot controls panel between collapsed and expanded.
- */
-function togglePanel() {
-    const panel = document.getElementById("plot-controls");
-    const content = document.getElementById("plot-controls-content");
-    const toggle = document.getElementById("plot-controls-toggle");
-    const title = document.getElementById("plot-controls-title");
-    const isNowCollapsed = panel.classList.toggle("collapsed");
-    content.classList.toggle("collapsed", isNowCollapsed);
-    toggle.textContent = isNowCollapsed ? "▶" : "◀";
-    title.style.visibility = isNowCollapsed ? "hidden" : "visible";
-}
-
-let pollTimer = null;
-
-function poll() {
-    updateWorld().finally(() => {
-        pollTimer = setTimeout(poll, 2000);
-    });
-}
-
-function startWorld() {
-    initCesium();
-
+/** Wire the node and link layer checkboxes to the visibility state. */
+function bindVisibilityControls() {
     const cbMap = [
         ["cb-satellites", "satellites"],
         ["cb-ground-stations", "groundStations"],
@@ -436,7 +319,7 @@ function startWorld() {
         ["cb-adjacent", "adjacent"],
     ];
     cbMap.forEach(([id, key]) => {
-        const el = document.getElementById(id);
+        const el = byId(id);
         if (!el) return;
         el.checked = vis[key];
         el.addEventListener("change", () => {
@@ -444,70 +327,102 @@ function startWorld() {
             applyVisibility();
         });
     });
+}
 
-    const cbCoverage = document.getElementById("cb-coverage");
-    if (cbCoverage) {
-        cbCoverage.checked = coverage.enabled;
-        cbCoverage.addEventListener("change", () => {
-            coverage.enabled = cbCoverage.checked;
-            if (coverage.enabled) {
-                // Immediately create circles for all known satellites without
-                // waiting for the next 2-second poll.
-                Object.entries(satPositions).forEach(([name, pos]) => {
-                    updateCoverageCircle(name, pos.latDeg, pos.lonDeg, pos.altKm);
-                });
-                viewer.scene.requestRender();
-            } else {
-                applyCoverageVisibility();
-            }
-        });
+/** Toggle the plot controls panel between collapsed and expanded. */
+function togglePanel() {
+    const panel = byId("plot-controls");
+    const content = byId("plot-controls-content");
+    const toggle = byId("plot-controls-toggle");
+    const title = byId("plot-controls-title");
+    const isNowCollapsed = panel.classList.toggle("collapsed");
+    content.classList.toggle("collapsed", isNowCollapsed);
+    toggle.textContent = isNowCollapsed ? "▶" : "◀";
+    title.style.visibility = isNowCollapsed ? "hidden" : "visible";
+    const header = byId("plot-controls-header");
+    if (header) header.setAttribute("aria-expanded", String(!isNowCollapsed));
+}
+
+/** Rebuild the link primitives after selection/path/usage changes. */
+function rerenderLinks() {
+    if (lastLinks.length) updateLinks(lastLinks);
+    else viewer?.scene.requestRender();
+}
+
+function cleanupWorld(event) {
+    // A persisted pagehide freezes the page into the back/forward cache; the
+    // view must stay usable when the browser restores it.
+    if (event?.persisted || worldDisposed) return;
+    worldDisposed = true;
+    if (pollTimer !== null) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
     }
-
-    const slElevation = document.getElementById("sl-elevation");
-    const slElevationVal = document.getElementById("sl-elevation-val");
-    if (slElevation) {
-        slElevation.value = coverage.elevationDeg;
-        slElevation.addEventListener("input", () => {
-            coverage.elevationDeg = parseFloat(slElevation.value);
-            if (slElevationVal) slElevationVal.textContent = slElevation.value;
-            if (coverage.enabled) applyCoverageElevation();
-        });
+    if (usage !== null) usage.stopUsagePolling();
+    if (clickHandler !== null) {
+        clickHandler.destroy();
+        clickHandler = null;
     }
+}
 
-    const slOpacity = document.getElementById("sl-opacity");
-    const slOpacityVal = document.getElementById("sl-opacity-val");
-    if (slOpacity) {
-        slOpacity.value = Math.round(coverage.opacity * 100);
-        slOpacity.addEventListener("input", () => {
-            coverage.opacity = parseFloat(slOpacity.value) / 100;
-            if (slOpacityVal) slOpacityVal.textContent = slOpacity.value + "%";
-            if (coverage.enabled) applyCoverageOpacity();
-        });
-    }
+window.addEventListener("pagehide", cleanupWorld);
 
-    // Clicking a satellite dot or its coverage circle selects it (dims all others).
-    // Clicking empty space or a ground station deselects.
-    const clickHandler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
-    clickHandler.setInputAction((click) => {
-        const picked = viewer.scene.pick(click.position);
-        let satName = null;
+function poll() {
+    updateWorld().finally(() => {
+        if (!worldDisposed) pollTimer = setTimeout(poll, 2000);
+    });
+}
 
-        if (Cesium.defined(picked) && Cesium.defined(picked.id)) {
-            const entity = picked.id;
-            satName = Object.keys(satEntities).find(n => satEntities[n] === entity)
-                || Object.keys(coverageEntities).find(n => coverageEntities[n].entity === entity)
-                || null;
-        }
+function startWorld() {
+    initCesium();
+    initSimulationControls({ poll: true });
 
-        const prev = coverage.selectedSat;
-        coverage.selectedSat = (satName !== null && satName !== prev) ? satName : null;
+    coverage = createWorldCoverage({
+        viewer,
+        requestRender: () => viewer.scene.requestRender(),
+        getSatellitePositions: () => Object.entries(satPositions),
+    });
+    inspector = createWorldInspector({
+        viewer,
+        getNodeInfo: (name) => nodeInfo.get(name),
+        nodeInfoValues: () => nodeInfo.values(),
+        getLinks: () => lastLinks,
+        getSatelliteEntities: () => satEntities,
+        getGroundStationEntities: () => gsEntities,
+        resolveCoverageEntity: (entity) => coverage.satelliteForEntity(entity),
+        selectCoverageSatellite: (name) => coverage.selectSatellite(name),
+        rerenderLinks,
+    });
+    worldPath = createWorldPath({
+        rerenderLinks,
+        applyVisibility,
+        enableLinkVisibility: (key) => {
+            vis[key] = true;
+        },
+        isLinkVisible: (key) => vis[key],
+    });
+    usage = createWorldUsage({
+        rerenderLinks,
+        messageId: "world-usage-msg",
+        checkboxId: "cb-link-usage",
+    });
 
-        if (coverage.enabled) {
-            applyCoverageOpacity();
-        }
-    }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+    worldPath.bindControls();
+    usage.bindControl();
+    coverage.bindControls();
+    inspector.bindControls();
+    worldPath.loadWorldPathNodes();
+    bindVisibilityControls();
 
-    document.getElementById("plot-controls-header").addEventListener("click", togglePanel);
+    clickHandler = inspector.bindPicking();
+
+    const panelHeader = byId("plot-controls-header");
+    panelHeader.addEventListener("click", togglePanel);
+    panelHeader.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        togglePanel();
+    });
 
     poll();
 }

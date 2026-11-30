@@ -1,10 +1,23 @@
 """Narrow interfaces implemented by the satgonetem adapters."""
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol
 
-from ..schemas import Hping3Request, Iperf3Request, PingRequest, ProjectCreateRequest
+from ..schemas import (
+    Hping3Request,
+    Iperf3Request,
+    LinkBudgetRequest,
+    PingRequest,
+    ProjectCreateRequest,
+)
 from ..state import ProjectResult
+
+
+class EnvironmentDoctor(Protocol):
+    """Local environment readiness checks for preflight diagnostics."""
+
+    def environment_checks(self) -> list[dict[str, Any]]: ...
 
 
 class ProjectGateway(Protocol):
@@ -17,6 +30,8 @@ class ProjectGateway(Protocol):
     def save(self, topology: Any) -> str: ...
 
     def config(self, topology: Any, save_path: str) -> dict[str, Any]: ...
+
+    def cleanup_ground_files(self, topology: Any) -> None: ...
 
 
 class TopologyReader(Protocol):
@@ -41,8 +56,49 @@ class TopologyReader(Protocol):
     def gonetem_is_on(self, topology: Any) -> bool: ...
 
 
+class LinkUsageReader(Protocol):
+    """Live per-link bandwidth sampling for the dashboard."""
+
+    def link_usage(self, topology: Any) -> dict[str, Any]: ...
+
+
+class PathReader(Protocol):
+    """Diagnostic path queries over the current routing graph."""
+
+    def routing_path(self, topology: Any, src: str, dst: str) -> dict[str, Any]: ...
+
+
+class CoverageController(Protocol):
+    """Snapshot coverage over the current topology."""
+
+    def coverage_snapshot(
+        self,
+        topology: Any,
+        *,
+        elevation_deg: float,
+        grid_resolution_deg: float,
+        include_shells: bool,
+        include_ground_stations: bool,
+        max_shells: int,
+        max_ground_stations: int,
+    ) -> dict[str, Any]: ...
+
+
 class NetworkOperationError(RuntimeError):
     """Raised when a GoNetEm operation reports failure via a return code."""
+
+
+class AddressabilityController(Protocol):
+    """Satellite traffic-addressability queries and mutations."""
+
+    def satellite_addressability(self, topology: Any) -> dict[str, Any]: ...
+
+    def set_satellites_addressable(
+        self,
+        topology: Any,
+        enabled: bool,
+        names: list[str] | None = None,
+    ) -> int: ...
 
 
 class NetworkController(Protocol):
@@ -61,6 +117,44 @@ class NetworkController(Protocol):
     def stop_gonetem(self, topology: Any) -> None: ...
 
 
+class ConnectivityController(Protocol):
+    """Full-mesh connectivity node resolution and matrix execution."""
+
+    def resolve_connectivity_nodes(
+        self,
+        topology: Any,
+        names: list[str] | None,
+    ) -> list[str]: ...
+
+    def run_connectivity_matrix(
+        self,
+        topology: Any,
+        names: list[str],
+        *,
+        ping_count: int,
+        max_workers: int,
+        flow_timeout_seconds: float,
+    ) -> dict[str, Any]: ...
+
+
+class SimulationController(Protocol):
+    """Simulation loop transport controls."""
+
+    def simulation_running(self, topology: Any) -> bool: ...
+
+    def start_simulation(self, topology: Any) -> None: ...
+
+    def stop_simulation(self, topology: Any) -> None: ...
+
+    def step_simulation(self, topology: Any) -> None: ...
+
+    def reset_simulation(self, topology: Any) -> None: ...
+
+    def seek_simulation(self, topology: Any, step: int) -> None: ...
+
+    def change_simulation_speed(self, topology: Any, direction: str) -> None: ...
+
+
 @dataclass(frozen=True)
 class TrafficPoll:
     """Normalized traffic-flow state."""
@@ -68,6 +162,27 @@ class TrafficPoll:
     status: str
     results: dict[str, Any] | None = None
     error: str | None = None
+
+
+class ExperimentGateway(Protocol):
+    """Declarative scenario validation and execution."""
+
+    def validate_scenario(self, path: Path) -> dict[str, Any]: ...
+
+    def run_scenario(
+        self,
+        path: Path,
+        run_dir: Path,
+        mode: str,
+    ) -> dict[str, Any]: ...
+
+    def core_version(self) -> str: ...
+
+
+class LinkBudgetGateway(Protocol):
+    """Standalone RF link-budget chain from the SatGoNetem core."""
+
+    def calculate(self, request: LinkBudgetRequest) -> dict[str, Any]: ...
 
 
 class TrafficGateway(Protocol):
@@ -88,3 +203,7 @@ class TrafficGateway(Protocol):
     def poll(self, kind: str, flow: Any) -> TrafficPoll: ...
 
     def stop(self, flow: Any) -> None: ...
+
+    def release(self, flow: Any) -> None: ...
+
+    def register_flow(self, topology: Any, flow: Any) -> None: ...

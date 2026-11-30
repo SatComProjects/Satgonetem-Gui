@@ -11,6 +11,14 @@ def test_unknown_route_uses_the_error_envelope(client) -> None:
     assert body["error"]
 
 
+def test_method_not_allowed_keeps_the_allow_header(client) -> None:
+    """The shared HTTP error handler preserves framework response headers."""
+    response = client.put("/api/status")
+
+    assert response.status_code == 405
+    assert "allow" in {name.lower() for name in response.headers}
+
+
 def test_missing_project_uses_the_error_envelope(client) -> None:
     """A known route without a loaded project uses the envelope."""
     response = client.get("/api/satellites")
@@ -32,6 +40,20 @@ def test_malformed_json_returns_422(client) -> None:
     assert body["ok"] is False
     assert body["error"]
     assert "detail" not in body
+
+
+def test_validation_details_do_not_echo_request_input(client) -> None:
+    """Validation details report location/type/message, not the full payload."""
+    secret = "s" * 100
+    response = client.post(
+        "/api/project/create",
+        json={"name": secret, "start_date": secret, "end_date": secret},
+    )
+
+    assert response.status_code == 422
+    details = response.json()["details"]
+    assert details
+    assert all("input" not in item for item in details)
 
 
 def test_missing_required_fields_return_422(client) -> None:

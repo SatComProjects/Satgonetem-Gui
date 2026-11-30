@@ -4,29 +4,43 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SatGoNetem Web Control</title>
-  <link rel="stylesheet" href="/static/base.css">
+  <link rel="stylesheet" href="/static/base.css?v=3">
   <link rel="stylesheet" href="/static/queue.css">
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"
+          integrity="sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4"
+          crossorigin="anonymous" defer></script>
   {% block head %}{% endblock %}
 </head>
 <body>
 
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
   <header class="site-header">
     <span class="site-title">SatGoNetem</span>
+    {% set path = request.url.path %}
     <nav>
-      <a href="/">Dashboard</a>
-      <a href="/world">World View</a>
-      <a href="/nodes">Nodes</a>
-      <a href="/traffic">Traffic</a>
-      <a href="/new_project">New Project</a>
+      <a href="/"{% if path == "/" %} aria-current="page"{% endif %}>Dashboard</a>
+      <a href="/world"{% if path == "/world" %} aria-current="page"{% endif %}>World View</a>
+      <a href="/nodes" hidden{% if path == "/nodes" %} aria-current="page"{% endif %}>Nodes</a>
+      <a href="/topology" hidden{% if path == "/topology" %} aria-current="page"{% endif %}>Topology</a>
+      <a href="/connectivity" hidden{% if path == "/connectivity" %} aria-current="page"{% endif %}>Connectivity</a>
+      <a href="/coverage" hidden{% if path == "/coverage" %} aria-current="page"{% endif %}>Coverage</a>
+      <a href="/link-budget" hidden{% if path == "/link-budget" %} aria-current="page"{% endif %}>Link Budget</a>
+      <a href="/experiments" hidden{% if path == "/experiments" %} aria-current="page"{% endif %}>Experiments</a>
+      <a href="/traffic"{% if path == "/traffic" %} aria-current="page"{% endif %}>Traffic</a>
+      <a href="/monitor"{% if path == "/monitor" %} aria-current="page"{% endif %}>Monitor</a>
+      <a href="/matrix"{% if path == "/matrix" %} aria-current="page"{% endif %}>Matrix</a>
+      <a href="/new_project"{% if path == "/new_project" %} aria-current="page"{% endif %}>New Project</a>
+      <a href="/projects"{% if path == "/projects" %} aria-current="page"{% endif %}>Projects</a>
       <a href="#" id="loadProjectLink">Load Project</a>
       <a href="#" id="saveProjectLink">Save Project</a>
       <a href="/docs" target="_blank">Docs</a>
     </nav>
+    <button type="button" class="shortcuts-help-btn" id="shortcuts-help-btn" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
     <input type="file" id="loadProjectInput" accept=".json" style="display:none">
   </header>
 
-  <main class="container">
+  <main id="main-content" class="container" tabindex="-1">
     {% block content %}{% endblock %}
   </main>
 
@@ -34,20 +48,22 @@
     <small>SatGoNetem Web Control</small>
   </footer>
 
-<script type="module" src="/static/project_actions.js?v=1"></script>
+<script type="module" src="/static/project_actions.js?v=6"></script>
 
 <!-- Floating Job Queue -->
 <div id="floating-queue" class="floating-queue collapsed">
   <div class="card">
-    <div class="floating-queue-header" id="jq-toggle">
+    <button type="button" class="floating-queue-header" id="jq-toggle" aria-expanded="false" aria-controls="jq-body">
       <span class="card-title">Job Queue <span id="jq-badge" class="jq-badge">0</span></span>
       <span id="jq-toggle-icon" class="jq-toggle-icon">&#9650;</span>
-    </div>
-    <div class="floating-queue-body">
+    </button>
+    <div class="floating-queue-body" id="jq-body">
       <div class="queue-actions">
         <button type="button" class="button small" id="jq-start-all">Start All</button>
         <button type="button" class="button small secondary" id="jq-clear">Clear</button>
+        <button type="button" class="button small secondary" id="jq-history">History</button>
       </div>
+      <p id="jq-storage-msg" class="muted queue-error" aria-live="polite"></p>
       <div id="job-queue-list" class="queue-list">
         <div class="muted">No jobs queued.</div>
       </div>
@@ -55,8 +71,17 @@
   </div>
 </div>
 
+<dialog class="shortcuts-dialog" id="shortcuts-help" aria-labelledby="shortcuts-title">
+  <div class="shortcuts-head">
+    <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+    <button type="button" class="button small secondary" id="shortcuts-close">Close</button>
+  </div>
+  <p class="muted shortcuts-intro">Press <kbd>?</kbd> any time, or <kbd>g</kbd> then a destination key.</p>
+  <ul class="shortcuts-list" id="shortcuts-list"></ul>
+</dialog>
+
 <!-- Results Modal -->
-<div id="results-modal" class="modal" style="display:none;">
+<div id="results-modal" class="modal" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="results-title">
   <div class="modal-content">
     <div class="modal-header">
       <span id="results-title">Traffic Results</span>
@@ -70,6 +95,9 @@
   <div class="modal-backdrop" id="results-backdrop"></div>
 </div>
 
-<script type="module" src="/static/queue.js?v=4"></script>
+<script type="module" src="/static/shortcuts.js?v=2"></script>
+
+<!-- Keep this queue.js version in sync with the import in static/traffic.js. -->
+<script type="module" src="/static/queue.js?v=26"></script>
 </body>
 </html>

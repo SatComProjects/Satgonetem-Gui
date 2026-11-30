@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from satgonetem_gui.state import ProjectResult
-from tests.factories import project_payload
+from tests.factories import ground_object, project_payload
 from tests.helpers import wait_for_project_state
 
 
@@ -15,23 +15,43 @@ from tests.helpers import wait_for_project_state
     ("method", "path", "body"),
     [
         ("GET", "/api/satellites", None),
+        ("GET", "/api/satellites/addressable", None),
+        ("POST", "/api/satellites/addressable", {"enabled": True}),
+        ("POST", "/api/nodes/Sat0/addressable", {"enabled": True}),
         ("GET", "/api/ground_stations", None),
         ("GET", "/api/links", None),
+        ("GET", "/api/links/usage", None),
         ("GET", "/api/nodes", None),
         ("GET", "/api/nodes/Sat0", None),
+        ("GET", "/api/topology/health", None),
+        ("POST", "/api/topology/snapshots", None),
+        ("GET", "/api/topology/export?format=json", None),
         ("GET", "/api/routing/status", None),
+        ("GET", "/api/routing/path?src=Sat0&dst=Sat1", None),
         ("POST", "/api/routing/apply", {}),
         ("POST", "/api/routing/delete", None),
         ("POST", "/api/gonetem/start", None),
         ("POST", "/api/gonetem/stop", None),
+        ("POST", "/api/simulation/start", None),
+        ("POST", "/api/simulation/stop", None),
+        ("POST", "/api/simulation/step", None),
+        ("POST", "/api/simulation/reset", None),
+        ("POST", "/api/simulation/seek", {"step": 0}),
+        ("POST", "/api/simulation/speed", {"direction": "faster"}),
         ("GET", "/api/traffic/nodes", None),
         ("POST", "/api/traffic/iperf3", {"src": "Sat0", "dst": "Sat1"}),
         ("POST", "/api/traffic/ping", {"src": "Sat0", "dst": "Sat1"}),
         ("POST", "/api/traffic/hping3", {"src": "Sat0", "dst": "Sat1"}),
         ("GET", "/api/traffic/status?job_id=missing", None),
         ("POST", "/api/traffic/cancel", {"job_id": "missing"}),
+        ("POST", "/api/traffic/matrix", {}),
+        ("GET", "/api/traffic/matrix/missing", None),
         ("GET", "/api/project/save", None),
         ("GET", "/api/project/config?name=Missing", None),
+        ("POST", "/api/analysis/coverage", {}),
+        ("POST", "/api/diagnostics/connectivity", {}),
+        ("GET", "/api/diagnostics/connectivity/missing", None),
+        ("GET", "/api/diagnostics/connectivity/missing/export?format=csv", None),
     ],
 )
 def test_project_dependent_routes_return_404(client, method: str, path: str, body) -> None:
@@ -39,6 +59,43 @@ def test_project_dependent_routes_return_404(client, method: str, path: str, bod
     response = client.request(method, path, json=body)
 
     assert response.status_code == 404
+
+
+def test_experiments_list_works_without_project(client) -> None:
+    """The experiments catalog is independent of the loaded project."""
+    response = client.get("/api/experiments")
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "runs": []}
+
+
+def test_experiment_artifact_without_project_is_404(client) -> None:
+    """Unknown experiment artifacts are missing before any project is loaded."""
+    response = client.get("/api/experiments/missing/artifacts/summary.json")
+
+    assert response.status_code == 404
+
+
+def test_project_create_rejects_unreadable_data_file(client) -> None:
+    """A bad data_file is a 422 before the background build starts."""
+    ground = ground_object()
+    ground.pop("stations")
+    ground["data_file"] = "/etc/hosts"
+    payload = project_payload()
+    payload["ground_objects_properties_json"] = json.dumps([ground])
+
+    response = client.post("/api/project/create", json=payload)
+
+    assert response.status_code == 422
+    assert "data_file" in response.json()["error"]
+
+
+def test_routing_apply_rejects_unknown_method_before_service(client) -> None:
+    """An unsupported method is a 422, not a core 500."""
+    response = client.post("/api/routing/apply", json={"method": "bogus"})
+
+    assert response.status_code == 422
+    assert response.json()["ok"] is False
 
 
 def test_status_without_project_has_empty_counts(client) -> None:
@@ -55,6 +112,9 @@ def test_status_without_project_has_empty_counts(client) -> None:
         "simulation_updating": False,
         "current_step": None,
         "current_time": None,
+        "total_steps": None,
+        "simulation_rate": None,
+        "last_simulation_error": None,
     }
 
 
@@ -70,6 +130,11 @@ def test_project_status_is_idle_without_project(client) -> None:
         "pending_name": None,
         "loaded": False,
         "error": None,
+        "phase": "idle",
+        "progress": None,
+        "started_at": None,
+        "finished_at": None,
+        "elapsed_ms": None,
     }
 
 
