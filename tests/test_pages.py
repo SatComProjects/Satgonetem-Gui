@@ -40,6 +40,24 @@ def test_world_plot_controls_keep_an_accessible_name_when_collapsed(client) -> N
     assert 'id="cb-link-usage"' in response.text
 
 
+def test_hidden_navigation_tabs_carry_hidden_attribute(client) -> None:
+    """Topology, Connectivity, Coverage, Link Budget, Experiments, and Nodes tabs are hidden."""
+    response = client.get("/")
+
+    assert response.status_code == 200
+    for href in (
+        "/nodes",
+        "/topology",
+        "/connectivity",
+        "/coverage",
+        "/link-budget",
+        "/experiments",
+    ):
+        assert f'<a href="{href}" hidden' in response.text
+    for href in ("/", "/world", "/traffic", "/monitor", "/matrix", "/new_project", "/projects"):
+        assert f'<a href="{href}" hidden' not in response.text
+
+
 def test_api_documentation_is_available(client) -> None:
     """FastAPI serves its interactive documentation."""
     response = client.get("/docs")

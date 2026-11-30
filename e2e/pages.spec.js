@@ -30,6 +30,25 @@ test("world page shell renders", async ({ page }) => {
 });
 
 
+test("navigation hides Topology, Connectivity, Coverage, Link Budget, Experiments, and Nodes tabs", async ({ page }) => {
+  await page.goto("/");
+
+  for (const href of [
+    "/nodes",
+    "/topology",
+    "/connectivity",
+    "/coverage",
+    "/link-budget",
+    "/experiments",
+  ]) {
+    await expect(page.locator(`nav a[href="${href}"]`)).toBeHidden();
+  }
+  for (const href of ["/", "/world", "/traffic", "/monitor", "/matrix", "/new_project", "/projects"]) {
+    await expect(page.locator(`nav a[href="${href}"]`)).toBeVisible();
+  }
+});
+
+
 test("queue header is a keyboard-accessible button", async ({ page }) => {
   await page.goto("/");
   await expect(
