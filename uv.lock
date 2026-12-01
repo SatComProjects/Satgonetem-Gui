@@ -3517,8 +3517,8 @@ dependencies = [
 
 [[package]]
 name = "satgonetem"
-version = "0.4.0"
-source = { git = "https://github.com/satcomprojects/satgonetem?tag=v0.4.0#6c61b38168a56fdcb438a380c75fe426d4f572b9" }
+version = "0.4.1"
+source = { git = "https://github.com/satcomprojects/satgonetem?tag=v0.4.1#7ce36aa6ffe16d4116eab47127fc4434d7d55050" }
 dependencies = [
     { name = "astropy", version = "6.1.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "astropy", version = "8.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -3554,7 +3554,7 @@ dependencies = [
 
 [[package]]
 name = "satgonetem-gui"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "." }
 dependencies = [
     { name = "docker" },
@@ -3588,7 +3588,7 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.9" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.9.0" },
-    { name = "satgonetem", git = "https://github.com/satcomprojects/satgonetem?tag=v0.4.0" },
+    { name = "satgonetem", git = "https://github.com/satcomprojects/satgonetem?tag=v0.4.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.29.0" },
 ]
 provides-extras = ["dev"]
