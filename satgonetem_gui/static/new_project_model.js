@@ -36,3 +36,86 @@ export function validateGroundNumbers(elevation, maxConnected) {
   }
   return null;
 }
+
+function uniqueIds(items, extract) {
+  const seen = new Set();
+  const result = [];
+  for (const item of items || []) {
+    const id = String(extract(item) ?? "").trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+  }
+  return result;
+}
+
+function resolveWhitelist(existing, availableIds) {
+  const availableSet = new Set(availableIds);
+  const valid = [];
+  const seen = new Set();
+  if (Array.isArray(existing)) {
+    for (const entry of existing) {
+      const id = String(entry ?? "").trim();
+      if (!id || !availableSet.has(id) || seen.has(id)) continue;
+      seen.add(id);
+      valid.push(id);
+    }
+  }
+  return valid.length > 0 ? valid : availableIds.slice();
+}
+
+export function syncWhitelists(shells, grounds) {
+  const shellIds = uniqueIds(shells, (shell) => shell?.constellation_property?.identifier);
+  const groundIds = uniqueIds(grounds, (ground) => ground?.identifier);
+
+  const syncedShells = (shells || []).map((shell) => ({
+    ...shell,
+    ground_object_white_list: resolveWhitelist(shell?.ground_object_white_list, groundIds),
+  }));
+
+  const syncedGrounds = (grounds || []).map((ground) => {
+    const cp = ground?.connectivity_properties || {};
+    const {
+      shell_white_lists: legacyWhitelist,
+      shells_whitelist: currentWhitelist,
+      ...restCp
+    } = cp;
+    const rawWhitelist =
+      Array.isArray(currentWhitelist) && currentWhitelist.length > 0
+        ? currentWhitelist
+        : legacyWhitelist;
+    return {
+      ...ground,
+      connectivity_properties: {
+        ...restCp,
+        shells_whitelist: resolveWhitelist(rawWhitelist, shellIds),
+      },
+    };
+  });
+
+  return { shells: syncedShells, grounds: syncedGrounds };
+}
+
+export const DEFAULT_GROUND_PRESET_NAME = "100_ground_stations";
+
+export function buildDefaultGroundObject(presets) {
+  const list = Array.isArray(presets) ? presets : [];
+  const preset =
+    list.find((entry) => entry?.name === DEFAULT_GROUND_PRESET_NAME) ||
+    list.find((entry) => Array.isArray(entry?.stations) && entry.stations.length > 0);
+  if (!preset || !Array.isArray(preset.stations) || preset.stations.length === 0) {
+    return null;
+  }
+  return {
+    identifier: "Ground Stations",
+    stations: preset.stations.slice(),
+    type: "ground_station",
+    connectivity_properties: {
+      ground_to_space_connections_strategy: "best-angle-until-disconnection",
+      elevation_above_horizon: 10,
+      maximum_satellite_range_distance: 1500.0,
+      shells_whitelist: [],
+      maximum_connected_satellites: 1,
+    },
+  };
+}

@@ -6,6 +6,12 @@
  * GoNetem and to apply or delete addressing and routing.
  */
 import { api } from "./api.js?v=4";
+import {
+  DYNAMIC_ROUTING_METHODS,
+  dockerStartBlockedReason,
+  dynamicRoutingBlockedReason,
+  isRoutingMethodAllowed,
+} from "./dashboard_model.js?v=3";
 import { setStatus } from "./dom.js";
 import { initSimulationControls } from "./simulation_controls.js?v=2";
 import { runPreflight } from "./preflight_ui.js?v=2";
@@ -68,9 +74,28 @@ function applyStatus(data) {
   setDot(el("dot-gonetem"), data.gonetem_is_on);
   el("label-gonetem").textContent = data.gonetem_is_on ? "Running" : "Stopped";
 
+  const blockedReason = dockerStartBlockedReason(data);
+  const gonetemBtn = el("btn-gonetem");
   if (!gonetemBusy) {
-    el("btn-gonetem").textContent = data.gonetem_is_on ? "Stop" : "Start";
+    gonetemBtn.textContent = data.gonetem_is_on ? "Stop" : "Start";
   }
+  gonetemBtn.disabled = gonetemBusy || Boolean(blockedReason);
+  gonetemBtn.title = blockedReason || "";
+  setStatus(el("gonetem-limit-msg"), blockedReason || "", Boolean(blockedReason));
+
+  const dynamicReason = dynamicRoutingBlockedReason(data);
+  const methodSelect = el("routing-method");
+  if (methodSelect) {
+    for (const option of methodSelect.options) {
+      if (DYNAMIC_ROUTING_METHODS.has(option.value)) {
+        option.disabled = Boolean(dynamicReason);
+      }
+    }
+    if (dynamicReason && DYNAMIC_ROUTING_METHODS.has(methodSelect.value)) {
+      methodSelect.value = "static";
+    }
+  }
+  setStatus(el("routing-limit-msg"), dynamicReason || "", Boolean(dynamicReason));
 
   simulation.apply(data);
 }
@@ -128,25 +153,31 @@ async function pollStatus() {
 }
 
 let routingRefreshFailed = false;
+let routingPollGeneration = 0;
 
-async function pollRoutingStatus() {
-  if (routingInFlight) return;
+async function pollRoutingStatus({ force = false } = {}) {
+  if (!force && (routingInFlight || routingBusy)) return;
+  const generation = ++routingPollGeneration;
   routingInFlight = true;
   try {
     const data = await api.get("/api/routing/status");
+    if (generation !== routingPollGeneration) return;
     if (data.ok) applyRoutingStatus(data);
     if (routingRefreshFailed) {
       routingRefreshFailed = false;
       showRoutingMsg("");
     }
   } catch (err) {
+    if (generation !== routingPollGeneration) return;
     routingRefreshFailed = true;
     showRoutingMsg(
       "Routing status refresh failed: " + (err.message || "network error"),
       true,
     );
   } finally {
-    routingInFlight = false;
+    if (generation === routingPollGeneration) {
+      routingInFlight = false;
+    }
   }
 }
 
@@ -159,8 +190,14 @@ el("btn-gonetem").addEventListener("click", async function () {
 
   var btn = el("btn-gonetem");
   var starting = !lastStatus.gonetem_is_on;
+  var blockedReason = starting ? dockerStartBlockedReason(lastStatus) : null;
+  if (blockedReason) {
+    setStatus(el("gonetem-limit-msg"), blockedReason, true);
+    return;
+  }
   var endpoint = starting ? "/api/gonetem/start" : "/api/gonetem/stop";
   gonetemBusy = true;
+  btn.disabled = true;
   btn.textContent = starting ? "Starting..." : "Stopping...";
   try {
     await api.post(endpoint, undefined, { timeout: 600000 });
@@ -175,6 +212,7 @@ el("btn-gonetem").addEventListener("click", async function () {
 
 function setRoutingBusy(busy) {
   routingBusy = busy;
+  routingPollGeneration += 1;
   el("btn-apply").disabled = busy;
   el("btn-delete").disabled = busy;
   el("routing-method").disabled = busy;
@@ -182,8 +220,16 @@ function setRoutingBusy(busy) {
 
 el("btn-apply").addEventListener("click", async function () {
   if (routingBusy) return;
-  setRoutingBusy(true);
   var method = el("routing-method").value;
+  if (!isRoutingMethodAllowed(method, lastStatus)) {
+    showRoutingMsg(
+      dynamicRoutingBlockedReason(lastStatus) ||
+        "Selected routing method is not allowed for this project size.",
+      true,
+    );
+    return;
+  }
+  setRoutingBusy(true);
   showRoutingMsg("Applying addressing and routing...");
   try {
     await api.post("/api/routing/apply", { method }, { timeout: 600000 });
@@ -193,7 +239,7 @@ el("btn-apply").addEventListener("click", async function () {
   } finally {
     setRoutingBusy(false);
   }
-  await pollRoutingStatus();
+  await pollRoutingStatus({ force: true });
 });
 
 el("btn-delete").addEventListener("click", async function () {
@@ -211,7 +257,7 @@ el("btn-delete").addEventListener("click", async function () {
   } finally {
     setRoutingBusy(false);
   }
-  await pollRoutingStatus();
+  await pollRoutingStatus({ force: true });
 });
 
 async function refreshPreflight() {

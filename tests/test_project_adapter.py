@@ -198,3 +198,30 @@ def test_adapter_writes_topology_atomically(settings, tmp_path) -> None:
 
     assert target.read_text(encoding="utf-8") == "old"
     assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_build_connects_ground_stations_for_custom_shell_with_best_angle(settings) -> None:
+    """Ground stations connect to a non-LEO shell when shells_whitelist matches it."""
+    adapter = ProjectAdapter(settings)
+    reader = TopologyReaderAdapter()
+    payload = project_payload()
+    shells = json.loads(payload["walker_shells_json"])
+    shells[0]["constellation_property"]["identifier"] = "CustomShell"
+    shells[0]["ground_object_white_list"] = ["Gateways"]
+    grounds = json.loads(payload["ground_objects_properties_json"])
+    grounds[0]["identifier"] = "Gateways"
+    grounds[0]["connectivity_properties"]["ground_to_space_connections_strategy"] = (
+        "best-angle-until-disconnection"
+    )
+    grounds[0]["connectivity_properties"].pop("shell_white_lists", None)
+    grounds[0]["connectivity_properties"]["shells_whitelist"] = ["CustomShell"]
+    payload["walker_shells_json"] = json.dumps(shells)
+    payload["ground_objects_properties_json"] = json.dumps(grounds)
+
+    result = adapter.build(ProjectCreateRequest(**payload))
+    links = reader.links(result.topology_manager)
+    ground_links = [
+        link for link in links if link["is_active"] and link["type"] == "GroundStationLink"
+    ]
+
+    assert len(ground_links) >= 1

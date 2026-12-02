@@ -103,14 +103,14 @@
         <input id="g_elev" type="number" min="0" max="90" value="10">
       </label>
       <label class="inline" for="g_maxconn">Max conn
-        <input id="g_maxconn" type="number" min="1" value="3">
+        <input id="g_maxconn" type="number" min="1" value="1">
       </label>
       <label class="inline" for="g_strategy">Strategy
         <select id="g_strategy">
           <option>weighted-connection</option>
           <option>longest-connection-time-strategy</option>
-          <option>best-angle-until-disconnection</option>
-          <option selected>everything-visible</option>
+          <option selected>best-angle-until-disconnection</option>
+          <option>everything-visible</option>
           <option>everything-in-range</option>
           <option>best-range-until-disconnection</option>
           <option>best-multi-angle-until-disconnection</option>
@@ -142,5 +142,5 @@
   </div>
 </section>
 
-<script type="module" src="/static/new_project.js?v=16"></script>
+<script type="module" src="/static/new_project.js?v=18"></script>
 {% endblock %}

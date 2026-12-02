@@ -116,6 +116,8 @@ class NetworkController(Protocol):
 
     def stop_gonetem(self, topology: Any) -> None: ...
 
+    def close_all_gonetem_projects(self) -> int: ...
+
 
 class ConnectivityController(Protocol):
     """Full-mesh connectivity node resolution and matrix execution."""

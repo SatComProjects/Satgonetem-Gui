@@ -66,6 +66,20 @@ class TopologyService:
         status["constellation_loaded"] = self.session.loaded
         return status
 
+    def node_count(self) -> int:
+        """Return total satellites plus ground stations in the loaded project."""
+        summary = self.status()
+        if not summary.get("constellation_loaded"):
+            return 0
+        return int(summary.get("satellites", 0)) + int(summary.get("ground_stations", 0))
+
+    def satellite_count(self) -> int:
+        """Return the number of satellites in the loaded project."""
+        summary = self.status()
+        if not summary.get("constellation_loaded"):
+            return 0
+        return int(summary.get("satellites", 0))
+
     def satellites(self) -> list[dict]:
         """Return satellite positions."""
         return self.reader.satellites(self.require_topology())

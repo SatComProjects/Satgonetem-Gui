@@ -165,6 +165,7 @@ def build_services(settings: Settings) -> ApplicationServices:
     topology_history = TopologyHistoryService(topology)
     addressability = AddressabilityService(topology, network_adapter)
     simulation = SimulationService(topology, network_adapter)
+    routing = RoutingService(topology, network_adapter, reader=topology_reader)
     project = ProjectService(
         runtime,
         project_adapter,
@@ -172,6 +173,7 @@ def build_services(settings: Settings) -> ApplicationServices:
         GROUND_STATIONS_DIR,
         network_running=topology.network_running,
         stop_simulation=simulation.stop_current,
+        stop_network=routing.stop_current_gonetem,
     )
     catalog = ProjectCatalogService(
         runtime,
@@ -179,7 +181,6 @@ def build_services(settings: Settings) -> ApplicationServices:
         project_adapter,
         settings,
     )
-    routing = RoutingService(topology, network_adapter, reader=topology_reader)
     traffic = TrafficService(topology, traffic_adapter)
     traffic_matrix = TrafficMatrixService(topology, traffic)
     preflight = PreflightService(LocalEnvironmentDoctor(settings))
@@ -213,7 +214,8 @@ def build_services(settings: Settings) -> ApplicationServices:
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
-    """Stop the simulation loop when the application shuts down."""
+    """Close running GoNetEm projects on startup and stop loops on shutdown."""
+    await app.state.services.routing.startup_cleanup()
     yield
     await app.state.services.simulation.shutdown()
 
