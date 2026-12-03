@@ -165,6 +165,29 @@ class NetworkAdapter:
         if topology.get_gonetem_status():
             raise NetworkOperationError("GoNetEm failed to stop.")
 
+    def set_link_down(self, topology: Any, src: str, dst: str) -> dict[str, Any]:
+        """Bring both endpoint interfaces of the link between *src* and *dst* down."""
+        endpoints = {src, dst}
+        links = getattr(topology, "links", None)
+        values = links.values() if isinstance(links, dict) else (links or [])
+        target_link = None
+        for link in values:
+            link_src = getattr(getattr(link, "source", None), "name", None)
+            link_dst = getattr(getattr(link, "target", None), "name", None)
+            if {link_src, link_dst} == endpoints:
+                target_link = link
+                break
+        if target_link is None:
+            raise LookupError(f"Link not found between {src} and {dst}.")
+        topology.set_link_state(target_link, False)
+        return {
+            "ok": True,
+            "src": target_link.source.name,
+            "dst": target_link.target.name,
+            "is_active": False,
+            "message": f"Link {target_link.source.name} <-> {target_link.target.name} brought down.",
+        }
+
     def _gonetem_address(self) -> tuple[str, int]:
         """Return the configured GoNetEm listen host and port."""
         try:

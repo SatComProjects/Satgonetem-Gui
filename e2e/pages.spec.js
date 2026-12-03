@@ -30,20 +30,21 @@ test("world page shell renders", async ({ page }) => {
 });
 
 
-test("navigation hides Topology, Connectivity, Coverage, Link Budget, Experiments, and Nodes tabs", async ({ page }) => {
+test("navigation hides secondary tabs including Monitor and Matrix while showing Nodes", async ({ page }) => {
   await page.goto("/");
 
   for (const href of [
-    "/nodes",
     "/topology",
     "/connectivity",
     "/coverage",
     "/link-budget",
     "/experiments",
+    "/monitor",
+    "/matrix",
   ]) {
     await expect(page.locator(`nav a[href="${href}"]`)).toBeHidden();
   }
-  for (const href of ["/", "/world", "/traffic", "/monitor", "/matrix", "/new_project", "/projects"]) {
+  for (const href of ["/", "/world", "/nodes", "/traffic", "/new_project", "/projects"]) {
     await expect(page.locator(`nav a[href="${href}"]`)).toBeVisible();
   }
 });

@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 
 from ..errors import APIError
 from .ports import NetworkController, NetworkOperationError, PathReader
@@ -239,3 +239,39 @@ class RoutingService:
             logger.exception(
                 "Could not close running GoNetEm projects during startup."
             )
+
+    async def bring_link_down(self, src: str, dst: str) -> dict[str, Any]:
+        """Bring both endpoint interfaces of the link between *src* and *dst* down."""
+        clean_src = src.strip()
+        clean_dst = dst.strip()
+        if not clean_src or not clean_dst or clean_src == clean_dst:
+            raise APIError(400, "Two distinct node names are required.")
+        result: dict[str, Any] = {}
+
+        async def _op() -> None:
+            nonlocal result
+            topology, generation = self.topology.context()
+            if not self.topology.gonetem_is_on():
+                raise APIError(
+                    409,
+                    "GoNetEm containers must be running to bring a link down.",
+                )
+            try:
+                result = await self._run_controller(
+                    self.controller.set_link_down,
+                    topology,
+                    clean_src,
+                    clean_dst,
+                )
+            except LookupError as exc:
+                raise APIError(404, str(exc)) from exc
+            except ValueError as exc:
+                raise APIError(400, str(exc)) from exc
+            self._require_current_project(generation)
+
+        await self._execute_network_mutation(
+            _op,
+            log_message="Network operation failed while bringing link down.",
+            failure_message="Failed to bring link down.",
+        )
+        return result

@@ -28,6 +28,13 @@ import {
   pathRows,
   pathSummary,
 } from "./path_model.js?v=1";
+import {
+  renderCaptureButtonHtml,
+  renderForwardingTableHtml,
+  renderMplsTableHtml,
+  renderRoutingTableHtml,
+  shouldShowMplsTable,
+} from "./routing_tables_view.js?v=1";
 
 const POLL_INTERVAL_MS = 5000;
 const detailCache = new Map();
@@ -48,7 +55,7 @@ function showMsg(text, isError = false) {
   setStatus(el("nodes-msg"), text, isError);
 }
 
-function buildInterfaceRow(iface) {
+function buildInterfaceRow(nodeName, iface) {
   return (
     "<tr>" +
     `<td>${escapeHtml(iface.name)}</td>` +
@@ -57,6 +64,7 @@ function buildInterfaceRow(iface) {
     `<td>${escapeHtml(iface.type || "-")}</td>` +
     `<td>${iface.is_active ? "Active" : "Inactive"}</td>` +
     `<td>${escapeHtml(iface.peer_name || "-")}</td>` +
+    `<td>${renderCaptureButtonHtml(nodeName, iface)}</td>` +
     "</tr>"
   );
 }
@@ -109,8 +117,8 @@ function buildDetailPanel(data, links = []) {
   html += '<div class="detail-section"><h4>Interfaces</h4>';
   if (data.interfaces && data.interfaces.length) {
     html +=
-      '<table class="iface-table"><thead><tr><th>Name</th><th>Dev</th><th>IPv4</th><th>Type</th><th>State</th><th>Peer</th></tr></thead><tbody>';
-    for (const iface of data.interfaces) html += buildInterfaceRow(iface);
+      '<table class="iface-table"><thead><tr><th>Name</th><th>Dev</th><th>IPv4</th><th>Type</th><th>State</th><th>Peer</th><th>Capture</th></tr></thead><tbody>';
+    for (const iface of data.interfaces) html += buildInterfaceRow(data.name, iface);
     html += "</tbody></table>";
   } else {
     html += '<p class="muted">No interfaces.</p>';
@@ -145,13 +153,20 @@ function buildDetailPanel(data, links = []) {
   html += "</div>";
 
   html += '<div class="detail-section"><h4>Routing Table</h4>';
-  if (data.routing_table && data.routing_table.length) {
-    html += `<pre class="routing-pre">${escapeHtml(data.routing_table.join("\n"))}</pre>`;
-  } else {
-    html +=
-      '<p class="muted">No routing table available (containers may not be running).</p>';
-  }
+  html += renderRoutingTableHtml(data.routing_table, "iface-table");
   html += "</div>";
+
+  if (shouldShowMplsTable(data)) {
+    html += '<div class="detail-section"><h4>MPLS Route Table (ip -f mpls route)</h4>';
+    html += renderMplsTableHtml(data.mpls_routing_table, "iface-table");
+    html += "</div>";
+  }
+
+  if (data.type === "satellite") {
+    html += '<div class="detail-section"><h4>Forwarding Table</h4>';
+    html += renderForwardingTableHtml(data.forwarding_table, "iface-table");
+    html += "</div>";
+  }
   html +=
     '<div class="detail-section"><a class="button small secondary" ' +
     `href="/world?node=${encodeURIComponent(data.name)}">Open in World</a></div>`;
@@ -283,12 +298,37 @@ async function toggleAddressable(button) {
   }
 }
 
+async function captureInterface(button) {
+  const nodeName = button.dataset.nodeName;
+  const iface = button.dataset.iface;
+  if (!nodeName || !iface) return;
+  button.disabled = true;
+  showMsg(`Launching Wireshark capture on ${nodeName} (${iface})...`);
+  try {
+    const result = await api.post(
+      `/api/nodes/${encodeURIComponent(nodeName)}/interfaces/${encodeURIComponent(iface)}/capture`,
+      {},
+    );
+    showMsg(result.message || `Wireshark launched for ${nodeName} (${iface}).`);
+  } catch (error) {
+    showMsg(`Error: ${error.message || error}`, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function initNodeList(container) {
   container.addEventListener("click", (event) => {
     const favorite = event.target.closest('[data-action="favorite"]');
     if (favorite && container.contains(favorite)) {
       event.preventDefault();
       toggleNodeFavorite(favorite);
+      return;
+    }
+    const capture = event.target.closest('[data-action="capture-interface"]');
+    if (capture && container.contains(capture)) {
+      event.preventDefault();
+      captureInterface(capture);
       return;
     }
     const toggle = event.target.closest('[data-action="toggle-addressable"]');

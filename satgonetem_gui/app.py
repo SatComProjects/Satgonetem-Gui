@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from .adapters.capture_adapter import WiresharkCaptureAdapter
 from .adapters.coverage_adapter import SatGoNetemCoverageAdapter
 from .adapters.environment_doctor import LocalEnvironmentDoctor
 from .adapters.experiment_adapter import SatGoNetemExperimentAdapter
@@ -40,6 +41,7 @@ from .routes import (
     workspace,
 )
 from .services.addressability_service import AddressabilityService
+from .services.capture_service import CaptureService
 from .services.connectivity_service import ConnectivityService
 from .services.container import ApplicationServices
 from .services.coverage_service import CoverageService
@@ -192,6 +194,7 @@ def build_services(settings: Settings) -> ApplicationServices:
         SatGoNetemExperimentAdapter(),
     )
     link_budget_service = LinkBudgetService(SatGoNetemLinkBudgetAdapter())
+    capture_service = CaptureService(topology, WiresharkCaptureAdapter())
     return ApplicationServices(
         runtime=runtime,
         project=project,
@@ -209,6 +212,7 @@ def build_services(settings: Settings) -> ApplicationServices:
         coverage=coverage_service,
         experiments=experiment_service,
         link_budget=link_budget_service,
+        capture=capture_service,
     )
 
 

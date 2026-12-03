@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from ..state import RuntimeState
 from .addressability_service import AddressabilityService
+from .capture_service import CaptureService
 from .connectivity_service import ConnectivityService
 from .coverage_service import CoverageService
 from .experiment_service import ExperimentService
@@ -40,3 +41,4 @@ class ApplicationServices:
     coverage: CoverageService
     experiments: ExperimentService
     link_budget: LinkBudgetService
+    capture: CaptureService

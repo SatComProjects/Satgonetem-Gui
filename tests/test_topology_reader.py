@@ -431,3 +431,171 @@ def test_link_usage_degrades_when_monitoring_fails() -> None:
     assert result["links"] == []
     assert result["note"] is not None
     assert "monitor exploded" not in result["note"]
+
+
+def test_node_detail_reads_mpls_route_table_when_mpls_is_active() -> None:
+    """When SR-MPLS is active and containers run, ip -f mpls route show is returned."""
+    adapter = TopologyReaderAdapter()
+    commands: list[str] = []
+
+    def exec_cmd(cmd: str) -> str:
+        commands.append(cmd)
+        if cmd == "ip -f mpls route show":
+            return (
+                "16001 via inet 10.0.0.2 dev eth0\n16002 as to 16002 via inet 10.0.0.6 dev eth1\n"
+            )
+        return ""
+
+    satellite = SimpleNamespace(
+        name="Sat0",
+        type="Satellite",
+        id=0,
+        interfaces=[],
+        position={"latitude": 1.0, "longitude": 2.0, "altitude": 550.0},
+        loopback=SimpleNamespace(ipv4="10.0.0.1"),
+        get_routing_table=lambda: ["10.0.0.0/30 dev eth0 proto kernel"],
+        execute_command=exec_cmd,
+        is_addressable=lambda: True,
+        ipv4_routing_table=[],
+    )
+    topology = SimpleNamespace(
+        routing="sr-mpls",
+        get_gonetem_status=lambda: True,
+        get_node_by_name=lambda _name: satellite,
+        _sync_node_positions=lambda: None,
+    )
+
+    detail = adapter.node_detail(topology, "Sat0")
+
+    assert detail is not None
+    assert detail["routing_method"] == "sr-mpls"
+    assert detail["mpls_routing_table"] == [
+        "16001 via inet 10.0.0.2 dev eth0",
+        "16002 as to 16002 via inet 10.0.0.6 dev eth1",
+    ]
+    assert "ip -f mpls route show" in commands
+
+
+def test_node_detail_skips_mpls_when_static_or_stopped() -> None:
+    """MPLS command is not run for static routing or stopped containers."""
+    adapter = TopologyReaderAdapter()
+    commands: list[str] = []
+
+    def exec_cmd(cmd: str) -> str:
+        commands.append(cmd)
+        return "16001 via inet 10.0.0.2 dev eth0"
+
+    satellite = SimpleNamespace(
+        name="Sat0",
+        type="Satellite",
+        id=0,
+        interfaces=[],
+        position={"latitude": 1.0, "longitude": 2.0, "altitude": 550.0},
+        loopback=SimpleNamespace(ipv4="10.0.0.1"),
+        get_routing_table=lambda: [],
+        execute_command=exec_cmd,
+        is_addressable=lambda: False,
+        ipv4_routing_table=[],
+    )
+    static_topo = SimpleNamespace(
+        routing="static",
+        get_gonetem_status=lambda: True,
+        get_node_by_name=lambda _name: satellite,
+        _sync_node_positions=lambda: None,
+    )
+    stopped_mpls_topo = SimpleNamespace(
+        routing="sr-mpls",
+        get_gonetem_status=lambda: False,
+        get_node_by_name=lambda _name: satellite,
+        _sync_node_positions=lambda: None,
+    )
+
+    assert adapter.node_detail(static_topo, "Sat0")["mpls_routing_table"] == []
+    assert adapter.node_detail(stopped_mpls_topo, "Sat0")["mpls_routing_table"] == []
+    assert commands == []
+
+
+def test_node_detail_exposes_satellite_forwarding_table_from_model_and_frr() -> None:
+    """Satellites expose in-memory ipv4_routing_table entries and FRR FIB when running."""
+    adapter = TopologyReaderAdapter()
+    entry = SimpleNamespace(
+        destination="10.2.0.0",
+        prefix=16,
+        gateway="10.0.0.2",
+        interface=SimpleNamespace(name="Sat0-Sat1", get_iname=lambda: "eth0"),
+        target_node="Gnd1",
+    )
+    satellite = SimpleNamespace(
+        name="Sat0",
+        type="Satellite",
+        id=0,
+        interfaces=[],
+        position={"latitude": 1.0, "longitude": 2.0, "altitude": 550.0},
+        loopback=SimpleNamespace(ipv4="10.0.0.1"),
+        get_routing_table=lambda: [],
+        execute_command=lambda cmd: (
+            "O>* 10.2.0.0/16 [110/10] via 10.0.0.2, eth0" if "show ip route" in cmd else ""
+        ),
+        is_addressable=lambda: False,
+        ipv4_routing_table=[entry],
+    )
+    ground = SimpleNamespace(
+        name="Gnd0",
+        type="GroundStation",
+        id=1,
+        interfaces=[],
+        position={"latitude": 3.0, "longitude": 4.0, "altitude": 0.0},
+        loopback=SimpleNamespace(ipv4="10.1.0.1"),
+        get_routing_table=lambda: [],
+        city="Berlin",
+        ipv4_routing_table=[entry],
+    )
+    nodes = {"Sat0": satellite, "Gnd0": ground}
+    topology = SimpleNamespace(
+        routing="dynamic-ospf",
+        get_gonetem_status=lambda: True,
+        get_node_by_name=nodes.get,
+        _sync_node_positions=lambda: None,
+    )
+
+    sat_detail = adapter.node_detail(topology, "Sat0")
+    gs_detail = adapter.node_detail(topology, "Gnd0")
+
+    assert sat_detail is not None
+    assert "O>* 10.2.0.0/16 [110/10] via 10.0.0.2, eth0" in sat_detail["forwarding_table"]
+    assert "10.2.0.0/16 via 10.0.0.2 dev eth0 (Gnd1)" in sat_detail["forwarding_table"]
+    assert gs_detail is not None
+    assert gs_detail["forwarding_table"] == []
+
+
+def test_node_detail_degrades_when_mpls_or_frr_command_fails() -> None:
+    """Command errors inside containers do not fail node_detail."""
+    adapter = TopologyReaderAdapter()
+
+    def fail_cmd(_cmd: str) -> str:
+        raise RuntimeError("container exec failed")
+
+    satellite = SimpleNamespace(
+        name="Sat0",
+        type="Satellite",
+        id=0,
+        interfaces=[],
+        position={"latitude": 1.0, "longitude": 2.0, "altitude": 550.0},
+        loopback=SimpleNamespace(ipv4="10.0.0.1"),
+        get_routing_table=lambda: [],
+        execute_command=fail_cmd,
+        is_addressable=lambda: False,
+        ipv4_routing_table=[],
+    )
+    topology = SimpleNamespace(
+        routing="dynamic-isis",
+        get_gonetem_status=lambda: True,
+        get_node_by_name=lambda _name: satellite,
+        _sync_node_positions=lambda: None,
+    )
+
+    detail = adapter.node_detail(topology, "Sat0")
+
+    assert detail is not None
+    assert detail["mpls_routing_table"] == []
+    assert detail["forwarding_table"] == []

@@ -63,3 +63,16 @@ async def api_gonetem_stop(
 ) -> schemas.OperationResponse:
     await services.routing.stop_gonetem()
     return schemas.OperationResponse()
+
+
+@router.post(
+    "/api/links/down",
+    response_model=schemas.LinkDownResponse,
+    responses=schemas.error_responses(400, 404, 409, 500),
+)
+async def api_link_down(
+    payload: schemas.LinkDownRequest,
+    services: ApplicationServices = Depends(get_services),
+) -> schemas.LinkDownResponse:
+    result = await services.routing.bring_link_down(payload.src, payload.dst)
+    return schemas.LinkDownResponse(**result)

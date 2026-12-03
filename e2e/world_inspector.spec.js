@@ -57,6 +57,37 @@ test("world deep link opens the node inspector and isolation toggle", async ({
   await page.route("**/api/links*", async (route) => {
     await route.fulfill({ json: links });
   });
+  await page.route("**/api/nodes/Sat0", async (route) => {
+    await route.fulfill({
+      json: {
+        ok: true,
+        node: {
+          name: "Sat0",
+          type: "satellite",
+          id: 0,
+          position: { latitude: 0, longitude: 0, altitude: 550 },
+          interfaces: [
+            {
+              name: "Sat0-Sat1",
+              iname: "eth0",
+              ipv4: "10.0.0.1/30",
+              type: "InterSatelliteLink",
+              is_active: true,
+              peer_name: "Sat1",
+            },
+          ],
+          loopback: { ipv4: "10.10.0.1/32" },
+          routing_table: ["10.2.0.0/16 via 10.0.0.2 dev eth0"],
+          routing_method: "sr-mpls",
+          mpls_routing_table: ["16001 via inet 10.0.0.2 dev eth0"],
+          forwarding_table: ["10.2.0.0/16 via 10.0.0.2 dev eth0 (Gnd0)"],
+          default_qos_is_on: true,
+          program_specific_qos_is_on: false,
+          addressable: true,
+        },
+      },
+    });
+  });
 
   await page.goto("/world?node=Sat0");
 
@@ -76,6 +107,12 @@ test("world deep link opens the node inspector and isolation toggle", async ({
   await expect(page.locator("#world-inspector-links")).toContainText("2 links");
   await expect(page.locator("#world-inspector-neighbors")).toContainText("Sat1");
   await expect(page.locator("#world-inspector-peers")).toContainText("Sat1");
+  await expect(page.locator("#world-inspector-routing-table")).toContainText("10.2.0.0/16");
+  await expect(page.locator("#world-inspector-mpls-table")).toContainText("16001");
+  await expect(page.locator("#world-inspector-forwarding-table")).toContainText("Gnd0");
+  await expect(
+    page.locator('#world-inspector-interfaces [data-action="capture-interface"]'),
+  ).toBeVisible();
 
   await page.locator("#world-isolate-links").check();
   await expect(page.locator("#world-isolate-links")).toBeChecked();
