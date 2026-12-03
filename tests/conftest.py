@@ -26,9 +26,13 @@ def settings(tmp_path) -> Settings:
 
 
 @pytest.fixture()
-def application(settings):
+def application(settings, monkeypatch):
     """Create a fresh FastAPI app with isolated runtime state."""
-    return create_app(settings=settings)
+    app = create_app(settings=settings)
+    monkeypatch.setattr(
+        app.state.services.routing.controller, "close_all_gonetem_projects", lambda: 0
+    )
+    return app
 
 
 @pytest.fixture()

@@ -2,10 +2,12 @@ import { api } from "./api.js?v=4";
 import { setStatus } from "./dom.js";
 import { mergeStations, removeStationAt } from "./ground_stations_model.js?v=3";
 import {
+  buildDefaultGroundObject,
   normalizeProjectName,
+  syncWhitelists,
   validateGroundNumbers,
   validateShellNumbers,
-} from "./new_project_model.js?v=2";
+} from "./new_project_model.js?v=4";
 import {
   formatElapsed,
   phaseLabel,
@@ -38,10 +40,18 @@ import { runPreflight } from "./preflight_ui.js?v=2";
   var preflightRun = document.getElementById("preflight-run");
   var createStatusTitle = document.getElementById("create-status-title");
 
+  function syncHiddenFields() {
+    var synced = syncWhitelists(shells, grounds);
+    hiddenShells.value = JSON.stringify(synced.shells);
+    hiddenGrounds.value = JSON.stringify(synced.grounds);
+    return synced;
+  }
+
   function preflightPayload() {
+    var synced = syncWhitelists(shells, grounds);
     return {
-      walker_shells_json: JSON.stringify(shells),
-      ground_objects_properties_json: JSON.stringify(grounds),
+      walker_shells_json: JSON.stringify(synced.shells),
+      ground_objects_properties_json: JSON.stringify(synced.grounds),
     };
   }
 
@@ -156,7 +166,7 @@ import { runPreflight } from "./preflight_ui.js?v=2";
       li.appendChild(del);
       shellList.appendChild(li);
     });
-    hiddenShells.value = JSON.stringify(shells);
+    syncHiddenFields();
   }
 
   function renderGrounds() {
@@ -189,7 +199,7 @@ import { runPreflight } from "./preflight_ui.js?v=2";
       li.appendChild(del);
       groundList.appendChild(li);
     });
-    hiddenGrounds.value = JSON.stringify(grounds);
+    syncHiddenFields();
   }
 
   document.getElementById("add_shell_btn").addEventListener("click", function () {
@@ -229,7 +239,7 @@ import { runPreflight } from "./preflight_ui.js?v=2";
         maximum_connected_user_terminal: 500,
         maximum_connected_ground_station: 10,
       },
-      ground_object_white_list: ["Ground Stations"],
+      ground_object_white_list: [],
     });
     renderShells();
   });
@@ -246,7 +256,7 @@ import { runPreflight } from "./preflight_ui.js?v=2";
     }
     var type = document.getElementById("g_type").value;
     var elev = parseInt(document.getElementById("g_elev").value || "10", 10);
-    var maxconn = parseInt(document.getElementById("g_maxconn").value || "3", 10);
+    var maxconn = parseInt(document.getElementById("g_maxconn").value || "1", 10);
     var strat = document.getElementById("g_strategy").value;
     var groundError = validateGroundNumbers(elev, maxconn);
     if (groundError) {
@@ -262,7 +272,7 @@ import { runPreflight } from "./preflight_ui.js?v=2";
         ground_to_space_connections_strategy: strat,
         elevation_above_horizon: elev,
         maximum_satellite_range_distance: 1500.0,
-        shell_white_lists: ["LEO"],
+        shells_whitelist: [],
         maximum_connected_satellites: maxconn,
       },
     });
@@ -316,6 +326,21 @@ import { runPreflight } from "./preflight_ui.js?v=2";
     if (g.strategy) document.getElementById("g_strategy").value = g.strategy;
   }
 
+  async function seedDefaultGroundObject() {
+    if (grounds.length > 0 || pendingStations.length > 0) return;
+    try {
+      var presets = await api.get("/api/ground_stations/presets");
+      if (grounds.length > 0 || pendingStations.length > 0) return;
+      var defaultGround = buildDefaultGroundObject(presets);
+      if (defaultGround) {
+        grounds.push(defaultGround);
+        renderGrounds();
+      }
+    } catch (err) {
+      console.error("Could not load default ground-station preset:", err);
+    }
+  }
+
   function seedDefaults() {
     document.getElementById("sh_id").value = "LEO";
     document.getElementById("sh_type").value = "delta";
@@ -332,6 +357,8 @@ import { runPreflight } from "./preflight_ui.js?v=2";
     document.getElementById("sh_incl").value = "86.4";
     document.getElementById("sh_rev").value = "5";
     document.getElementById("add_shell_btn").click();
+
+    return seedDefaultGroundObject();
   }
 
   async function loadProjectConfig(projectName) {
@@ -388,7 +415,7 @@ import { runPreflight } from "./preflight_ui.js?v=2";
             ground_to_space_connections_strategy: cp.ground_to_space_connections_strategy || "everything-visible",
             elevation_above_horizon: cp.elevation_above_horizon != null ? cp.elevation_above_horizon : 10,
             maximum_satellite_range_distance: cp.maximum_satellite_range_distance != null ? cp.maximum_satellite_range_distance : 1500.0,
-            shell_white_lists: cp.shell_white_lists || [],
+            shells_whitelist: cp.shells_whitelist || cp.shell_white_lists || [],
             maximum_connected_satellites: cp.maximum_connected_satellites != null ? cp.maximum_connected_satellites : 3,
           },
         });
@@ -461,8 +488,7 @@ import { runPreflight } from "./preflight_ui.js?v=2";
       return;
     }
 
-    hiddenShells.value = JSON.stringify(shells);
-    hiddenGrounds.value = JSON.stringify(grounds);
+    syncHiddenFields();
     hiddenPhy.value = JSON.stringify(null);
 
     var fd = new FormData(form);
@@ -541,7 +567,6 @@ import { runPreflight } from "./preflight_ui.js?v=2";
     if (editProject) {
       loadProjectConfig(editProject).then(refreshPreflight);
     } else {
-      seedDefaults();
-      refreshPreflight();
+      seedDefaults().then(refreshPreflight);
     }
   }

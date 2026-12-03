@@ -357,6 +357,130 @@ def test_project_create_fails_when_the_simulation_cannot_stop(tmp_path) -> None:
     assert "simulation stop failed" in (state.project.error or "")
 
 
+def test_project_create_closes_running_containers_before_building(tmp_path) -> None:
+    """Creating a project stops the simulation and closes Docker containers first."""
+    calls = []
+    state = RuntimeState()
+    state.project.succeed(object(), "Existing", "")
+
+    class Gateway:
+        def build(self, payload):
+            calls.append("build")
+            return ProjectResult(object(), payload.name, "")
+
+        def cleanup_ground_files(self, _topology):
+            pass
+
+    service = ProjectService(
+        state,
+        Gateway(),
+        Settings("127.0.0.1", 8000, tmp_path),
+        tmp_path,
+        network_running=lambda: True,
+        stop_simulation=lambda: calls.append("stop_simulation"),
+        stop_network=lambda: calls.append("stop_network"),
+    )
+
+    service.start_create(ProjectCreateRequest(**project_payload("Replacement")))
+    state.project_tasks.thread.join(timeout=5)
+
+    assert state.project.state is ProjectState.LOADED
+    assert state.project.project_name == "Replacement"
+    assert calls == ["stop_simulation", "stop_network", "build"]
+
+
+def test_project_load_closes_running_containers_before_loading(tmp_path) -> None:
+    """Loading a project stops the simulation and closes Docker containers first."""
+    calls = []
+    state = RuntimeState()
+    state.project.succeed(object(), "Existing", "")
+
+    class Gateway:
+        def load(self, _content):
+            calls.append("load")
+            return ProjectResult(object(), "Loaded", "")
+
+        def cleanup_ground_files(self, _topology):
+            pass
+
+    service = ProjectService(
+        state,
+        Gateway(),
+        Settings("127.0.0.1", 8000, tmp_path),
+        tmp_path,
+        network_running=lambda: True,
+        stop_simulation=lambda: calls.append("stop_simulation"),
+        stop_network=lambda: calls.append("stop_network"),
+    )
+
+    assert asyncio.run(service.load("{}")) == "Loaded"
+    assert calls == ["stop_simulation", "stop_network", "load"]
+
+
+def test_project_create_fails_when_containers_cannot_close(tmp_path) -> None:
+    """A failed container close aborts replacement before building the new project."""
+    calls = []
+    state = RuntimeState()
+    state.project.succeed(object(), "Existing", "")
+
+    class Gateway:
+        def build(self, payload):
+            calls.append("build")
+            return ProjectResult(object(), payload.name, "")
+
+    def fail_close() -> None:
+        calls.append("stop_network")
+        raise RuntimeError("docker close failed")
+
+    service = ProjectService(
+        state,
+        Gateway(),
+        Settings("127.0.0.1", 8000, tmp_path),
+        tmp_path,
+        network_running=lambda: True,
+        stop_network=fail_close,
+    )
+
+    service.start_create(ProjectCreateRequest(**project_payload("Replacement")))
+    state.project_tasks.thread.join(timeout=5)
+
+    assert calls == ["stop_network"]
+    assert state.project.state is ProjectState.ERROR
+    assert "docker close failed" in (state.project.error or "")
+
+
+def test_project_load_fails_when_containers_cannot_close(tmp_path) -> None:
+    """A failed container close aborts loading before reading the replacement."""
+    calls = []
+    state = RuntimeState()
+    state.project.succeed(object(), "Existing", "")
+
+    class Gateway:
+        def load(self, _content):
+            calls.append("load")
+            return ProjectResult(object(), "Loaded", "")
+
+    def fail_close() -> None:
+        calls.append("stop_network")
+        raise RuntimeError("docker close failed")
+
+    service = ProjectService(
+        state,
+        Gateway(),
+        Settings("127.0.0.1", 8000, tmp_path),
+        tmp_path,
+        network_running=lambda: True,
+        stop_network=fail_close,
+    )
+
+    with pytest.raises(APIError) as error:
+        asyncio.run(service.load("{}"))
+
+    assert error.value.status_code == 500
+    assert calls == ["stop_network"]
+    assert state.project.state is ProjectState.ERROR
+
+
 def test_project_create_reports_the_building_phase(tmp_path) -> None:
     """The background runner advances from validating to building to ready."""
     runtime = RuntimeState()

@@ -399,6 +399,9 @@ class NodeDetail(BaseModel):
     interfaces: list[InterfaceInfo]
     loopback: LoopbackInfo
     routing_table: list[str]
+    routing_method: str | None = None
+    mpls_routing_table: list[str] = Field(default_factory=list)
+    forwarding_table: list[str] = Field(default_factory=list)
     city: str | None = None
     default_qos_is_on: bool | None = None
     program_specific_qos_is_on: bool | None = None
@@ -410,6 +413,34 @@ class NodeDetailResponse(BaseModel):
 
     ok: bool = True
     node: NodeDetail
+
+
+class InterfaceCaptureResponse(BaseModel):
+    """Response returned after launching a non-blocking live Wireshark capture."""
+
+    ok: bool = True
+    node: str
+    interface: str
+    if_index: int
+    pid: int
+    message: str
+
+
+class LinkDownRequest(BaseModel):
+    """Request to bring down both endpoint interfaces of a link."""
+
+    src: str = Field(min_length=1, max_length=64)
+    dst: str = Field(min_length=1, max_length=64)
+
+
+class LinkDownResponse(BaseModel):
+    """Result of bringing down a link's endpoint interfaces."""
+
+    ok: bool = True
+    src: str
+    dst: str
+    is_active: bool = False
+    message: str
 
 
 class NodeSummary(BaseModel):

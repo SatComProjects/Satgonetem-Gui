@@ -41,20 +41,21 @@ def test_world_plot_controls_keep_an_accessible_name_when_collapsed(client) -> N
 
 
 def test_hidden_navigation_tabs_carry_hidden_attribute(client) -> None:
-    """Topology, Connectivity, Coverage, Link Budget, Experiments, and Nodes tabs are hidden."""
+    """Topology, Connectivity, Coverage, Link Budget, Experiments, Monitor, and Matrix tabs are hidden; Nodes is visible."""
     response = client.get("/")
 
     assert response.status_code == 200
     for href in (
-        "/nodes",
         "/topology",
         "/connectivity",
         "/coverage",
         "/link-budget",
         "/experiments",
+        "/monitor",
+        "/matrix",
     ):
         assert f'<a href="{href}" hidden' in response.text
-    for href in ("/", "/world", "/traffic", "/monitor", "/matrix", "/new_project", "/projects"):
+    for href in ("/", "/world", "/nodes", "/traffic", "/new_project", "/projects"):
         assert f'<a href="{href}" hidden' not in response.text
 
 

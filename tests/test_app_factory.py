@@ -62,3 +62,21 @@ def test_app_module_does_not_build_an_app_at_import_time() -> None:
 
     assert not hasattr(app_module, "app")
     assert callable(app_module.create_app)
+
+
+def test_lifespan_closes_running_gonetem_projects_on_startup(tmp_path, monkeypatch) -> None:
+    """Application startup closes any running GoNetEm projects before serving."""
+    events: list[str] = []
+    app = create_app(settings=_settings(tmp_path, "startup"))
+
+    async def record_cleanup() -> None:
+        events.append("startup_cleanup")
+
+    monkeypatch.setattr(app.state.services.routing, "startup_cleanup", record_cleanup)
+
+    with TestClient(app) as client:
+        events.append("request")
+        response = client.get("/api/project/status")
+        assert response.status_code == 200
+
+    assert events == ["startup_cleanup", "request"]

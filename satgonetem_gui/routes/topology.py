@@ -80,3 +80,17 @@ def api_node_detail(
 ) -> schemas.NodeDetailResponse:
     detail = services.topology.node_detail(name)
     return schemas.NodeDetailResponse(node=schemas.NodeDetail(**detail))
+
+
+@router.post(
+    "/api/nodes/{name}/interfaces/{interface}/capture",
+    response_model=schemas.InterfaceCaptureResponse,
+    responses=schemas.error_responses(400, 404, 409, 500, 503),
+)
+async def api_capture_interface(
+    name: str,
+    interface: str,
+    services: ApplicationServices = Depends(get_services),
+) -> schemas.InterfaceCaptureResponse:
+    result = await services.capture.capture_interface(name, interface)
+    return schemas.InterfaceCaptureResponse(**result)

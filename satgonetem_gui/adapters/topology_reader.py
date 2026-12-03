@@ -12,6 +12,87 @@ from .core import PATH_NOTE, SPEED_OF_LIGHT_KM_PER_MS, addressable_endpoints, in
 
 logger = logging.getLogger(__name__)
 
+def _is_mpls_routing(routing_method: str | None) -> bool:
+    """Return True when the active routing method programs kernel MPLS routes."""
+    normalized = str(routing_method or "").strip().lower()
+    return "mpls" in normalized or normalized == "dynamic-isis"
+
+
+def _is_frr_routing(routing_method: str | None) -> bool:
+    """Return True when the active routing method runs an FRR daemon."""
+    normalized = str(routing_method or "").strip().lower()
+    return normalized in {"dynamic-ospf", "dynamic-isis"}
+
+
+def _run_node_table_command(node: Any, command: str, label: str) -> list[str]:
+    """Run a read-only diagnostic command on a node and return non-empty lines."""
+    executor = getattr(node, "execute_command", None)
+    if not callable(executor):
+        return []
+    try:
+        output = executor(command)
+    except Exception:
+        logger.exception("Failed to read %s for %s", label, getattr(node, "name", "node"))
+        return []
+    if not isinstance(output, str) or not output.strip():
+        return []
+    return [line.rstrip() for line in output.splitlines() if line.strip()]
+
+
+def _format_forwarding_entry(entry: Any) -> str:
+    """Format an in-memory ``RoutingEntry`` as a concise forwarding-table line."""
+    destination = getattr(entry, "destination", None)
+    gateway = getattr(entry, "gateway", None)
+    interface = getattr(entry, "interface", None)
+    if destination is None:
+        return str(entry)
+    prefix = getattr(entry, "prefix", None)
+    dest_text = f"{destination}/{prefix}" if prefix is not None and "/" not in str(destination) else str(destination)
+    dev = ""
+    if interface is not None:
+        get_iname = getattr(interface, "get_iname", None)
+        if callable(get_iname):
+            try:
+                dev = str(get_iname() or "")
+            except Exception:
+                dev = ""
+        if not dev:
+            dev = str(getattr(interface, "name", "") or "")
+    parts = [dest_text]
+    if gateway:
+        parts.append(f"via {gateway}")
+    if dev:
+        parts.append(f"dev {dev}")
+    target = str(getattr(entry, "target_node", "") or "").strip()
+    if target:
+        parts.append(f"({target})")
+    return " ".join(parts)
+
+
+def _read_satellite_forwarding_table(
+    node: Any,
+    *,
+    containers_running: bool,
+    routing_method: str | None,
+) -> list[str]:
+    """Collect FRR FIB lines (when active) and in-memory ``ipv4_routing_table`` entries."""
+    lines: list[str] = []
+    if containers_running and _is_frr_routing(routing_method):
+        lines.extend(
+            _run_node_table_command(
+                node,
+                "vtysh -c 'show ip route'",
+                "FRR forwarding table",
+            )
+        )
+    raw_entries = getattr(node, "ipv4_routing_table", None) or []
+    for entry in raw_entries:
+        formatted = _format_forwarding_entry(entry)
+        if formatted and formatted not in lines:
+            lines.append(formatted)
+    return lines
+
+
 def _satellite_summary(satellite: Any, shells: dict[Any, str]) -> dict[str, Any]:
     """Serialize one satellite's identity and position."""
     return {
@@ -96,7 +177,7 @@ class TopologyReaderAdapter:
                 "distance_km": round(link.distance / 1000.0, 2),
                 "delay_ms": round(link.distance / 299_792_458 * 1000, 2),
                 "capacity_kbps": int(link.get_capacity()),
-                "is_active": bool(link.is_active),
+                "is_active": bool(link.is_active and getattr(link, "admin_up", True)),
                 "loss_percent": float(getattr(link, "loss", 0.0) or 0.0),
                 "jitter_ms": int(getattr(link, "jitter", 0) or 0),
             }
@@ -226,12 +307,34 @@ class TopologyReaderAdapter:
 
         routing_table: list[str] = []
         try:
-            routing_table = node.get_routing_table()
+            routing_table = [line for line in node.get_routing_table() if str(line).strip()]
         except Exception:
             logger.exception("Failed to read routing table for %s", name)
 
+        raw_routing_method = getattr(topology, "routing", None)
+        routing_method = str(raw_routing_method) if raw_routing_method else None
+        status_fn = getattr(topology, "get_gonetem_status", None)
+        containers_running = bool(status_fn()) if callable(status_fn) else False
+
+        mpls_routing_table: list[str] = []
+        if containers_running and _is_mpls_routing(routing_method):
+            mpls_routing_table = _run_node_table_command(
+                node,
+                "ip -f mpls route show",
+                "MPLS routing table",
+            )
+
         node_kind = str(getattr(node, "type", "")).lower()
         is_ground = node_kind.startswith("ground") or (not node_kind and name.startswith("Gnd"))
+        forwarding_table: list[str] = (
+            []
+            if is_ground
+            else _read_satellite_forwarding_table(
+                node,
+                containers_running=containers_running,
+                routing_method=routing_method,
+            )
+        )
         data: dict[str, Any] = {
             "name": node.name,
             "type": "ground_station" if is_ground else "satellite",
@@ -244,6 +347,9 @@ class TopologyReaderAdapter:
             "interfaces": interfaces,
             "loopback": {"ipv4": getattr(node.loopback, "ipv4", "")},
             "routing_table": routing_table,
+            "routing_method": routing_method,
+            "mpls_routing_table": mpls_routing_table,
+            "forwarding_table": forwarding_table,
         }
         if is_ground:
             data["city"] = getattr(node, "city", None)
