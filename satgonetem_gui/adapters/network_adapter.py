@@ -6,22 +6,39 @@ calls happen behind these adapters and are offloaded by the services.
 
 import logging
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import satgonetem.connectivity as satgonetem_connectivity
+import yaml
+from google.protobuf import empty_pb2
+from satgonetem.ports import GoNetEmGrpcClientFactory
+from satgonetem.proto import netem_pb2
 from satgonetem.traffic import PingConfig
 
+from ..resources import GONETEM_CONFIG_PATH
 from ..services.ports import NetworkOperationError
 from .core import addressable_endpoints, initialize_core
+from .environment_doctor import listen_address
 
 logger = logging.getLogger(__name__)
+
+GONETEM_LIST_TIMEOUT_SECONDS = 2.0
+GONETEM_CLOSE_TIMEOUT_SECONDS = 30.0
 
 
 class NetworkAdapter:
     """Concrete ``NetworkController`` and related mutation controllers."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        client_factory: Any | None = None,
+        config_path: str | Path = GONETEM_CONFIG_PATH,
+    ) -> None:
         initialize_core()
+        self._client_factory = client_factory
+        self._config_path = Path(config_path)
 
     def simulation_running(self, topology: Any) -> bool:
         """Return whether the core simulation loop is running."""
@@ -119,6 +136,7 @@ class NetworkAdapter:
         result = topology.init_routing(routing_method=method)
         if result is not None and result < 0:
             raise NetworkOperationError("Routing initialization failed.")
+        topology.routing = method
 
     def delete_routing(self, topology: Any) -> None:
         """Delete routing state; a no-op when routing was never initialized."""
@@ -146,6 +164,95 @@ class NetworkAdapter:
         topology.stop_gonetem()
         if topology.get_gonetem_status():
             raise NetworkOperationError("GoNetEm failed to stop.")
+
+    def set_link_down(self, topology: Any, src: str, dst: str) -> dict[str, Any]:
+        """Bring both endpoint interfaces of the link between *src* and *dst* down."""
+        endpoints = {src, dst}
+        links = getattr(topology, "links", None)
+        values = links.values() if isinstance(links, dict) else (links or [])
+        target_link = None
+        for link in values:
+            link_src = getattr(getattr(link, "source", None), "name", None)
+            link_dst = getattr(getattr(link, "target", None), "name", None)
+            if {link_src, link_dst} == endpoints:
+                target_link = link
+                break
+        if target_link is None:
+            raise LookupError(f"Link not found between {src} and {dst}.")
+        topology.set_link_state(target_link, False)
+        return {
+            "ok": True,
+            "src": target_link.source.name,
+            "dst": target_link.target.name,
+            "is_active": False,
+            "message": f"Link {target_link.source.name} <-> {target_link.target.name} brought down.",
+        }
+
+    def _gonetem_address(self) -> tuple[str, int]:
+        """Return the configured GoNetEm listen host and port."""
+        try:
+            with self._config_path.open("r", encoding="utf-8") as handle:
+                config = yaml.safe_load(handle)
+        except (OSError, UnicodeError, yaml.YAMLError):
+            config = None
+        return listen_address(config)
+
+    def close_all_gonetem_projects(self) -> int:
+        """Close every project currently open on the GoNetEm server.
+
+        Returns the number of projects closed. When the GoNetEm server is
+        unreachable, logs and returns ``0`` so startup is never blocked.
+        """
+        host, port = self._gonetem_address()
+        factory = self._client_factory or GoNetEmGrpcClientFactory()
+        connection = None
+        try:
+            connection = factory.connect(f"{host}:{port}")
+            response = connection.client.ProjectGetMany(
+                empty_pb2.Empty(),
+                timeout=GONETEM_LIST_TIMEOUT_SECONDS,
+            )
+            projects = list(getattr(response, "projects", None) or [])
+            closed = 0
+            for project in projects:
+                project_id = getattr(project, "id", "")
+                if not project_id:
+                    continue
+                try:
+                    for _msg in connection.client.ProjectClose(
+                        netem_pb2.ProjectRequest(id=project_id),
+                        timeout=GONETEM_CLOSE_TIMEOUT_SECONDS,
+                    ):
+                        pass
+                    closed += 1
+                    logger.info(
+                        "Closed running GoNetEm project %s (%s) on startup.",
+                        getattr(project, "name", ""),
+                        project_id,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Could not close GoNetEm project %s on startup.",
+                        project_id,
+                    )
+            return closed
+        except Exception as exc:
+            logger.info(
+                "GoNetEm server is not reachable at %s:%s during startup cleanup: %s",
+                host,
+                port,
+                exc,
+            )
+            return 0
+        finally:
+            if connection is not None:
+                try:
+                    connection.close()
+                except Exception:
+                    logger.debug(
+                        "Could not close GoNetEm gRPC connection.",
+                        exc_info=True,
+                    )
 
     def run_connectivity_matrix(
         self,

@@ -4,7 +4,7 @@ import { initSimulationControls } from "./simulation_controls.js?v=2";
 import { linkWidth, usageColor } from "./links_model.js?v=1";
 import { linkKey } from "./path_model.js?v=1";
 import { createWorldCoverage } from "./world_coverage.js?v=1";
-import { createWorldInspector } from "./world_inspector.js?v=1";
+import { createWorldInspector } from "./world_inspector.js?v=2";
 import { createWorldPath } from "./world_path.js?v=1";
 import { createWorldUsage } from "./world_usage.js?v=1";
 import { deepLinkNode, describeGroundStation, describeSatellite, hasPosition, linkCategory } from "./world_model.js?v=3";
@@ -73,7 +73,7 @@ function initCesium() {
         terrainProvider: new Cesium.EllipsoidTerrainProvider(),
         baseLayerPicker: false, geocoder: false, homeButton: false,
         navigationHelpButton: false, animation: false, timeline: false,
-        sceneModePicker: false, infoBox: true, requestRenderMode: true,
+        sceneModePicker: false, infoBox: false, selectionIndicator: false, requestRenderMode: true,
         maximumRenderTimeChange: Infinity,
     });
     viewer.scene.globe.depthTestAgainstTerrain = true;
@@ -239,6 +239,7 @@ function updateLinks(links) {
         }
         const alpha = isolated ? 0.05 : dim ? 0.10 : onPath ? 1.0 : inactive ? 0.55 : 0.75;
         col.add({
+            id: { kind: "link", src: lk.src, dst: lk.dst, link: lk },
             positions: [src, dst],
             width: inactive ? 1.0 : onPath ? 4.0 : linkWidth(lk.capacity_kbps),
             material: Cesium.Material.fromType("Color", {
@@ -392,6 +393,7 @@ function startWorld() {
         resolveCoverageEntity: (entity) => coverage.satelliteForEntity(entity),
         selectCoverageSatellite: (name) => coverage.selectSatellite(name),
         rerenderLinks,
+        onLinkChanged: () => updateWorld(),
     });
     worldPath = createWorldPath({
         rerenderLinks,

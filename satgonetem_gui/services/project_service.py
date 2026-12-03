@@ -33,6 +33,7 @@ class ProjectService:
         network_running: Callable[[], bool] | None = None,
         load_timeout_seconds: float = PROJECT_LOAD_TIMEOUT_SECONDS,
         stop_simulation: Callable[[], None] | None = None,
+        stop_network: Callable[[], None] | None = None,
     ) -> None:
         self.state = state
         self.gateway = gateway
@@ -40,18 +41,30 @@ class ProjectService:
         self.resources_dir = resources_dir
         self.network_running = network_running
         self.stop_simulation = stop_simulation
+        self.stop_network = stop_network
         self.load_timeout_seconds = load_timeout_seconds
         self._load_worker: asyncio.Task | None = None
 
-    def _stop_simulation_before_replacement(self) -> None:
-        """Stop a running loop before the loaded topology is replaced."""
-        if self.stop_simulation is None or not self.state.project.loaded:
+    def _close_existing_project_before_replacement(self) -> None:
+        """Stop the running loop and close GoNetEm containers before replacement."""
+        if not self.state.project.loaded:
             return
-        self.stop_simulation()
+        if self.stop_simulation is not None:
+            self.stop_simulation()
+        if (
+            self.stop_network is not None
+            and self.network_running is not None
+            and self.network_running()
+        ):
+            self.stop_network()
 
     def _guard_replacement(self) -> None:
-        """Refuse to replace a project while containers are still running."""
-        if self.network_running is not None and self.network_running():
+        """Refuse to replace a project if containers run and no stopper is wired."""
+        if (
+            self.stop_network is None
+            and self.network_running is not None
+            and self.network_running()
+        ):
             raise APIError(
                 409,
                 "GoNetEm is running. Stop it before replacing the project.",
@@ -59,6 +72,8 @@ class ProjectService:
 
     def _network_is_stopped(self) -> bool:
         """Return whether a replacement may start, checked under the session lock."""
+        if self.stop_network is not None:
+            return True
         return self.network_running is None or not self.network_running()
 
     def _load_is_running(self) -> bool:
@@ -118,7 +133,7 @@ class ProjectService:
         self._guard_replacement()
 
         def runner() -> ProjectResult:
-            self._stop_simulation_before_replacement()
+            self._close_existing_project_before_replacement()
             self.state.project.set_phase("building")
             return self.gateway.build(payload)
 
@@ -185,7 +200,7 @@ class ProjectService:
         token = self.state.project.token
 
         def load_project() -> ProjectResult:
-            self._stop_simulation_before_replacement()
+            self._close_existing_project_before_replacement()
             self.state.project.set_phase("loading", token=token)
             return self.gateway.load(content)
 

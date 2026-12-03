@@ -27,6 +27,22 @@ def test_adapter_maps_addressing_and_routing_failures() -> None:
         adapter.init_routing(routing, "static")
 
 
+def test_adapter_init_routing_updates_active_routing_method() -> None:
+    """Switching routing methods updates topology.routing so status reports the new method."""
+    adapter = NetworkAdapter()
+    topology = SimpleNamespace(
+        routing="static",
+        get_gonetem_status=lambda: True,
+        get_routing_initiated=lambda: True,
+        init_routing=lambda routing_method: 0.1,
+    )
+
+    adapter.init_routing(topology, "sr-mpls")
+
+    assert topology.routing == "sr-mpls"
+    assert adapter.routing_status(topology)["routing_method"] == "sr-mpls"
+
+
 def test_adapter_maps_addressing_exceptions() -> None:
     """v0.3.2 raises when any node failed; expose it as a network error."""
     adapter = NetworkAdapter()
@@ -418,3 +434,100 @@ def test_connectivity_matrix_translates_core_failures(monkeypatch) -> None:
             max_workers=1,
             flow_timeout_seconds=1.0,
         )
+
+
+def test_close_all_gonetem_projects_closes_every_open_project() -> None:
+    """Startup cleanup lists running GoNetEm projects and consumes ProjectClose streams."""
+    closed_ids: list[str] = []
+    connection_closed = False
+
+    class FakeClient:
+        def ProjectGetMany(self, _request, timeout=None):
+            assert timeout is not None
+            return SimpleNamespace(
+                projects=[
+                    SimpleNamespace(id="prj-1", name="Alpha"),
+                    SimpleNamespace(id="prj-2", name="Beta"),
+                ]
+            )
+
+        def ProjectClose(self, request, timeout=None):
+            assert timeout is not None
+
+            def stream():
+                yield SimpleNamespace(code=0, total=1)
+                closed_ids.append(request.id)
+
+            return stream()
+
+    class FakeConnection:
+        client = FakeClient()
+
+        def close(self) -> None:
+            nonlocal connection_closed
+            connection_closed = True
+
+    class FakeFactory:
+        def __init__(self) -> None:
+            self.addresses: list[str] = []
+
+        def connect(self, address: str) -> FakeConnection:
+            self.addresses.append(address)
+            return FakeConnection()
+
+    factory = FakeFactory()
+    adapter = NetworkAdapter(client_factory=factory)
+
+    closed = adapter.close_all_gonetem_projects()
+
+    assert closed == 2
+    assert closed_ids == ["prj-1", "prj-2"]
+    assert connection_closed is True
+    assert len(factory.addresses) == 1
+
+
+def test_close_all_gonetem_projects_continues_after_single_project_error() -> None:
+    """A failing ProjectClose does not stop remaining running projects from closing."""
+    closed_ids: list[str] = []
+
+    class FakeClient:
+        def ProjectGetMany(self, _request, timeout=None):
+            return SimpleNamespace(
+                projects=[
+                    SimpleNamespace(id="prj-bad", name="Broken"),
+                    SimpleNamespace(id="prj-good", name="Healthy"),
+                ]
+            )
+
+        def ProjectClose(self, request, timeout=None):
+            if request.id == "prj-bad":
+                raise RuntimeError("close failed")
+            closed_ids.append(request.id)
+            return iter([SimpleNamespace(code=0, total=1)])
+
+    class FakeConnection:
+        client = FakeClient()
+
+        def close(self) -> None:
+            pass
+
+    class FakeFactory:
+        def connect(self, _address: str) -> FakeConnection:
+            return FakeConnection()
+
+    adapter = NetworkAdapter(client_factory=FakeFactory())
+
+    assert adapter.close_all_gonetem_projects() == 1
+    assert closed_ids == ["prj-good"]
+
+
+def test_close_all_gonetem_projects_returns_zero_when_server_unreachable() -> None:
+    """An offline GoNetEm server does not block application startup."""
+
+    class OfflineFactory:
+        def connect(self, _address: str):
+            raise ConnectionRefusedError("offline")
+
+    adapter = NetworkAdapter(client_factory=OfflineFactory())
+
+    assert adapter.close_all_gonetem_projects() == 0

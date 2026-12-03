@@ -116,6 +116,21 @@ class NetworkController(Protocol):
 
     def stop_gonetem(self, topology: Any) -> None: ...
 
+    def close_all_gonetem_projects(self) -> int: ...
+
+    def set_link_down(self, topology: Any, src: str, dst: str) -> dict[str, Any]: ...
+
+
+class InterfaceCaptureController(Protocol):
+    """Live packet capture streaming into a local analyzer."""
+
+    def start_wireshark_capture(
+        self,
+        topology: Any,
+        node_name: str,
+        interface: str,
+    ) -> dict[str, Any]: ...
+
 
 class ConnectivityController(Protocol):
     """Full-mesh connectivity node resolution and matrix execution."""

@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 
 from ..errors import APIError
 from .ports import NetworkController, NetworkOperationError, PathReader
@@ -11,6 +11,10 @@ from .topology_service import TopologyService, is_node_name
 logger = logging.getLogger(__name__)
 
 NETWORK_OPERATION_TIMEOUT_SECONDS = 300.0
+GONETEM_STARTUP_CLEANUP_TIMEOUT_SECONDS = 30.0
+MAX_GONETEM_NODES = 1000
+MAX_DYNAMIC_ROUTING_SATELLITES = 200
+DYNAMIC_ROUTING_METHODS = frozenset({"dynamic-ospf", "dynamic-isis"})
 
 
 class RoutingService:
@@ -147,6 +151,14 @@ class RoutingService:
 
     async def _apply(self, method: str) -> None:
         topology, generation = self.topology.context()
+        if method in DYNAMIC_ROUTING_METHODS:
+            satellites = self.topology.satellite_count()
+            if satellites > MAX_DYNAMIC_ROUTING_SATELLITES:
+                raise APIError(
+                    409,
+                    f"Cannot apply {method}: project has {satellites} satellites "
+                    f"(maximum supported for OSPF/IS-IS is {MAX_DYNAMIC_ROUTING_SATELLITES}).",
+                )
         if not self.topology.gonetem_is_on():
             raise APIError(409, "GoNetEm is not running. Start containers first.")
         await self._run_controller(self.controller.apply_addressing, topology)
@@ -179,6 +191,13 @@ class RoutingService:
 
     async def _start_gonetem(self) -> None:
         topology, generation = self.topology.context()
+        total_nodes = self.topology.node_count()
+        if total_nodes > MAX_GONETEM_NODES:
+            raise APIError(
+                409,
+                f"Cannot start Docker containers: project has {total_nodes} nodes "
+                f"(maximum supported is {MAX_GONETEM_NODES}).",
+            )
         await self._run_controller(self.controller.start_gonetem, topology)
         self._require_current_project(generation)
 
@@ -195,3 +214,64 @@ class RoutingService:
         await self._run_controller(self.controller.stop_gonetem, topology)
         self._require_current_project(generation)
         self.topology.set_addressing_applied(False)
+
+    def stop_current_gonetem(self) -> None:
+        """Close the GoNetEm project and containers for the loaded project, if running.
+
+        Used during project replacement so the old project and its Docker
+        containers are closed before the new project is built or loaded.
+        Exceptions propagate so a failed close aborts replacement.
+        """
+        topology = self.topology.session.get_topology()
+        if topology is None or not self.topology.gonetem_is_on():
+            return
+        self.controller.stop_gonetem(topology)
+        self.topology.set_addressing_applied(False)
+
+    async def startup_cleanup(self) -> None:
+        """Close any running GoNetEm projects on a best-effort basis at startup."""
+        try:
+            await asyncio.wait_for(
+                asyncio.to_thread(self.controller.close_all_gonetem_projects),
+                timeout=GONETEM_STARTUP_CLEANUP_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.exception(
+                "Could not close running GoNetEm projects during startup."
+            )
+
+    async def bring_link_down(self, src: str, dst: str) -> dict[str, Any]:
+        """Bring both endpoint interfaces of the link between *src* and *dst* down."""
+        clean_src = src.strip()
+        clean_dst = dst.strip()
+        if not clean_src or not clean_dst or clean_src == clean_dst:
+            raise APIError(400, "Two distinct node names are required.")
+        result: dict[str, Any] = {}
+
+        async def _op() -> None:
+            nonlocal result
+            topology, generation = self.topology.context()
+            if not self.topology.gonetem_is_on():
+                raise APIError(
+                    409,
+                    "GoNetEm containers must be running to bring a link down.",
+                )
+            try:
+                result = await self._run_controller(
+                    self.controller.set_link_down,
+                    topology,
+                    clean_src,
+                    clean_dst,
+                )
+            except LookupError as exc:
+                raise APIError(404, str(exc)) from exc
+            except ValueError as exc:
+                raise APIError(400, str(exc)) from exc
+            self._require_current_project(generation)
+
+        await self._execute_network_mutation(
+            _op,
+            log_message="Network operation failed while bringing link down.",
+            failure_message="Failed to bring link down.",
+        )
+        return result

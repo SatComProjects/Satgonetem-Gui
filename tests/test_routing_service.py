@@ -490,3 +490,156 @@ def test_routing_stop_failure_keeps_addressing() -> None:
 
     assert error.value.status_code == 500
     assert topology.addressing_applied is True
+
+
+def test_stop_current_gonetem_closes_running_project_and_clears_addressing() -> None:
+    """Synchronous stop closes a running GoNetEm project and resets addressing."""
+    topology = TopologyService(_loaded_session(), FakeReader(gonetem=True))
+    topology.set_addressing_applied(True)
+    controller = FakeController()
+    service = RoutingService(topology, controller)
+
+    service.stop_current_gonetem()
+
+    assert controller.calls == ["stop_gonetem"]
+    assert topology.addressing_applied is False
+
+
+def test_stop_current_gonetem_is_noop_when_not_running() -> None:
+    """Synchronous stop does nothing when containers are already stopped."""
+    topology = TopologyService(_loaded_session(), FakeReader(gonetem=False))
+    controller = FakeController()
+    service = RoutingService(topology, controller)
+
+    service.stop_current_gonetem()
+
+    assert controller.calls == []
+
+
+def test_startup_cleanup_closes_running_projects_and_never_raises() -> None:
+    """Startup cleanup delegates to the controller and swallows failures."""
+    calls = []
+
+    class CleanupController(FakeController):
+        def close_all_gonetem_projects(self) -> int:
+            calls.append("close_all")
+            return 2
+
+    service = RoutingService(_ready_topology(), CleanupController())
+    asyncio.run(service.startup_cleanup())
+    assert calls == ["close_all"]
+
+    class BrokenCleanupController(FakeController):
+        def close_all_gonetem_projects(self) -> int:
+            raise RuntimeError("grpc unavailable")
+
+    broken = RoutingService(_ready_topology(), BrokenCleanupController())
+    asyncio.run(broken.startup_cleanup())
+
+
+def test_start_gonetem_rejects_projects_over_1000_nodes() -> None:
+    """Projects with more than 1000 total nodes cannot start Docker containers."""
+
+    class LargeReader(FakeReader):
+        def status(self, topology):
+            data = super().status(topology)
+            data["satellites"] = 950
+            data["ground_stations"] = 51
+            return data
+
+    topology = TopologyService(_loaded_session(), LargeReader(gonetem=False))
+    controller = FakeController()
+    service = RoutingService(topology, controller)
+
+    with pytest.raises(APIError) as error:
+        asyncio.run(service.start_gonetem())
+
+    assert error.value.status_code == 409
+    assert "1001" in error.value.message
+    assert "1000" in error.value.message
+    assert controller.calls == []
+
+
+def test_start_gonetem_allows_projects_with_exactly_1000_nodes() -> None:
+    """Projects with exactly 1000 total nodes may still start Docker containers."""
+
+    class BoundaryReader(FakeReader):
+        def status(self, topology):
+            data = super().status(topology)
+            data["satellites"] = 900
+            data["ground_stations"] = 100
+            return data
+
+    topology = TopologyService(_loaded_session(), BoundaryReader(gonetem=False))
+    controller = FakeController()
+    service = RoutingService(topology, controller)
+
+    asyncio.run(service.start_gonetem())
+
+    assert controller.calls == ["start_gonetem"]
+
+
+@pytest.mark.parametrize("method", ["dynamic-ospf", "dynamic-isis"])
+def test_apply_rejects_ospf_and_isis_over_200_satellites(method: str) -> None:
+    """OSPF and IS-IS cannot be applied when satellite count exceeds 200."""
+
+    class OverLimitReader(FakeReader):
+        def status(self, topology):
+            data = super().status(topology)
+            data["satellites"] = 201
+            data["ground_stations"] = 0
+            return data
+
+    topology = TopologyService(_loaded_session(), OverLimitReader(gonetem=True))
+    controller = FakeController()
+    service = RoutingService(topology, controller)
+
+    with pytest.raises(APIError) as error:
+        asyncio.run(service.apply(method))
+
+    assert error.value.status_code == 409
+    assert "201" in error.value.message
+    assert "200" in error.value.message
+    assert controller.calls == []
+
+
+@pytest.mark.parametrize("method", ["static", "sr-mpls"])
+def test_apply_allows_static_and_sr_mpls_over_200_satellites(method: str) -> None:
+    """Static and SR-MPLS remain allowed when satellite count exceeds 200."""
+
+    class OverLimitReader(FakeReader):
+        def status(self, topology):
+            data = super().status(topology)
+            data["satellites"] = 201
+            data["ground_stations"] = 100
+            return data
+
+    topology = TopologyService(_loaded_session(), OverLimitReader(gonetem=True))
+    controller = FakeController()
+    service = RoutingService(topology, controller)
+
+    asyncio.run(service.apply(method))
+
+    assert controller.calls == ["apply_addressing", "init_routing"]
+
+
+@pytest.mark.parametrize("method", ["dynamic-ospf", "dynamic-isis"])
+def test_apply_allows_ospf_and_isis_at_200_satellites_with_ground_stations(
+    method: str,
+) -> None:
+    """OSPF and IS-IS are allowed at 200 satellites regardless of ground stations."""
+
+    class BoundaryReader(FakeReader):
+        def status(self, topology):
+            data = super().status(topology)
+            data["satellites"] = 200
+            data["ground_stations"] = 100
+            return data
+
+    topology = TopologyService(_loaded_session(), BoundaryReader(gonetem=True))
+    controller = FakeController()
+    service = RoutingService(topology, controller)
+
+    asyncio.run(service.apply(method))
+
+    assert controller.calls == ["apply_addressing", "init_routing"]

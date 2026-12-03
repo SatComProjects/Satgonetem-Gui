@@ -6,7 +6,7 @@
       crossorigin="anonymous">
 <link rel="stylesheet" href="/static/simulation.css">
 <link rel="stylesheet" href="/static/world.css?v=1">
-<link rel="stylesheet" href="/static/world_inspector.css">
+<link rel="stylesheet" href="/static/world_inspector.css?v=2">
 <script src="https://cdn.jsdelivr.net/npm/cesium@1.120.0/Build/Cesium/Cesium.js"
         integrity="sha384-u6lI9nKeZ0sgcSQty6qC4XQHU/ZG7JJ8PfRvtUQTH83OstsiEivIu3F9k012EB3W"
         crossorigin="anonymous"></script>
@@ -137,7 +137,10 @@
         <span class="wi-kind" id="world-inspector-kind">Node</span>
         <h3 class="wi-title" id="world-inspector-title">Node</h3>
       </div>
-      <button type="button" class="button small secondary wi-close" id="world-inspector-close">Close</button>
+      <div class="wi-head-actions">
+        <button type="button" class="button small secondary wi-refresh" id="world-inspector-refresh">Refresh</button>
+        <button type="button" class="button small secondary wi-close" id="world-inspector-close">Close</button>
+      </div>
     </div>
     <dl class="wi-position">
       <div><dt>Lat</dt><dd id="world-inspector-lat">—</dd></div>
@@ -147,6 +150,23 @@
     <p class="wi-links" id="world-inspector-links"></p>
     <label class="wi-isolate"><input type="checkbox" id="world-isolate-links"> Isolate links</label>
     <div class="wi-section">
+      <h4>Interfaces</h4>
+      <p class="wi-status-msg muted" id="world-inspector-capture-msg" aria-live="polite"></p>
+      <div id="world-inspector-interfaces"></div>
+    </div>
+    <div class="wi-section">
+      <h4>Routing Table</h4>
+      <div id="world-inspector-routing-table"></div>
+    </div>
+    <div class="wi-section" id="world-inspector-mpls-section" hidden>
+      <h4>MPLS Route Table (ip -f mpls route)</h4>
+      <div id="world-inspector-mpls-table"></div>
+    </div>
+    <div class="wi-section" id="world-inspector-forwarding-section" hidden>
+      <h4>Forwarding Table</h4>
+      <div id="world-inspector-forwarding-table"></div>
+    </div>
+    <div class="wi-section">
       <h4>Neighbors</h4>
       <ul class="wi-list" id="world-inspector-neighbors"></ul>
     </div>
@@ -155,7 +175,26 @@
       <ul class="wi-list" id="world-inspector-peers"></ul>
     </div>
   </aside>
+
+  <aside class="world-inspector world-link-inspector" id="world-link-inspector" hidden aria-labelledby="world-link-title">
+    <div class="wi-head">
+      <div class="wi-heading">
+        <span class="wi-kind" id="world-link-kind">Link</span>
+        <h3 class="wi-title" id="world-link-title">Link</h3>
+      </div>
+      <button type="button" class="button small secondary wi-close" id="world-link-close">Close</button>
+    </div>
+    <dl class="wi-position wi-link-dl">
+      <div><dt>Distance</dt><dd id="world-link-distance">—</dd></div>
+      <div><dt>Delay</dt><dd id="world-link-delay">—</dd></div>
+      <div><dt>State</dt><dd id="world-link-state">—</dd></div>
+    </dl>
+    <div class="wi-actions">
+      <button type="button" class="button small danger" id="world-link-delete">Delete</button>
+    </div>
+    <p class="wi-status-msg muted" id="world-link-msg" aria-live="polite"></p>
+  </aside>
 </div>
 
-<script type="module" src="/static/world_boot.js?v=17"></script>
+<script type="module" src="/static/world_boot.js?v=19"></script>
 {% endblock %}
