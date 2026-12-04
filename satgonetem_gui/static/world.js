@@ -3,11 +3,11 @@ import { byId, setStatus } from "./dom.js";
 import { initSimulationControls } from "./simulation_controls.js?v=2";
 import { linkWidth, usageColor } from "./links_model.js?v=1";
 import { linkKey } from "./path_model.js?v=1";
-import { createWorldCoverage } from "./world_coverage.js?v=1";
-import { createWorldInspector } from "./world_inspector.js?v=2";
+import { createWorldCoverage } from "./world_coverage.js?v=2";
+import { createWorldInspector } from "./world_inspector.js?v=3";
 import { createWorldPath } from "./world_path.js?v=1";
-import { createWorldUsage } from "./world_usage.js?v=1";
-import { deepLinkNode, describeGroundStation, describeSatellite, hasPosition, linkCategory } from "./world_model.js?v=3";
+import { createWorldUsage } from "./world_usage.js?v=2";
+import { deepLinkNode, describeGroundStation, describeSatellite, hasPosition, linkCategory } from "./world_model.js?v=4";
 
 const SAT_COLOR = Cesium.Color.fromCssColorString("#3b82f6");
 const GS_CONN_COLOR = Cesium.Color.fromCssColorString("#22c55e");

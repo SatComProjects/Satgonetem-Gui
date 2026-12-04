@@ -1,7 +1,7 @@
 /** Pure helpers for browser-local traffic presets. */
 
 export const PRESETS_KEY = "sgnt_traffic_presets";
-export const PRESETS_VERSION = 1;
+export const PRESETS_VERSION = 2;
 export const MAX_PRESETS = 20;
 export const MAX_NAME_LENGTH = 60;
 
@@ -14,14 +14,37 @@ export function normalizePresetName(name) {
     .slice(0, MAX_NAME_LENGTH);
 }
 
+function cleanEndpoints(values) {
+  if (!Array.isArray(values)) return [];
+  const endpoints = [];
+  const seen = new Set();
+  for (const value of values) {
+    if (typeof value !== "string") continue;
+    const endpoint = value.trim();
+    if (!endpoint || seen.has(endpoint)) continue;
+    seen.add(endpoint);
+    endpoints.push(endpoint);
+  }
+  return endpoints;
+}
+
 function cleanFields(fields) {
   if (!fields || typeof fields !== "object") return null;
   const tool = TOOLS.has(fields.tool) ? fields.tool : null;
   if (!tool) return null;
-  const src = typeof fields.src === "string" ? fields.src : "";
-  const dst = typeof fields.dst === "string" ? fields.dst : "";
-  if (!src || !dst) return null;
-  return { ...fields, tool, src, dst };
+
+  const sources = cleanEndpoints(
+    Array.isArray(fields.sources) ? fields.sources : [fields.src],
+  );
+  const destinations = cleanEndpoints(
+    Array.isArray(fields.destinations) ? fields.destinations : [fields.dst],
+  );
+  if (!sources.length || !destinations.length) return null;
+
+  const rest = { ...fields };
+  delete rest.src;
+  delete rest.dst;
+  return { ...rest, tool, sources, destinations };
 }
 
 /**

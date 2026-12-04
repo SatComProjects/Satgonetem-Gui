@@ -76,3 +76,16 @@ async def api_link_down(
 ) -> schemas.LinkDownResponse:
     result = await services.routing.bring_link_down(payload.src, payload.dst)
     return schemas.LinkDownResponse(**result)
+
+
+@router.post(
+    "/api/links/up",
+    response_model=schemas.LinkUpResponse,
+    responses=schemas.error_responses(400, 404, 409, 500),
+)
+async def api_link_up(
+    payload: schemas.LinkUpRequest,
+    services: ApplicationServices = Depends(get_services),
+) -> schemas.LinkUpResponse:
+    result = await services.routing.bring_link_up(payload.src, payload.dst)
+    return schemas.LinkUpResponse(**result)

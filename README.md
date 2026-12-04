@@ -22,7 +22,7 @@ A web-based control panel for the [SatGoNetem](https://github.com/satcomprojects
 | **Network Topology Graph** | Deterministic 2D graph with filters, edge metrics, partitions, path highlighting, inspector, and timestamp comparison. |
 | **Experiment Runs** | Build scenarios from forms or YAML, run them, and keep manifests, metrics, results, and reports on the server. |
 | **Forwarding Paths** | Trace a diagnostic hop-by-hop path between nodes and highlight it on the globe. |
-| **Traffic Generator** | Run `iperf3`, `ping`, and `hping3` flows with saved presets, endpoint swap, clone, replay, and a queued job system. |
+| **Traffic Generator** | Run `iperf3`, `ping`, and `hping3` flows with multi-source/multi-destination all-pairs generation, automatic iperf3 ports, saved presets, endpoint swap, clone, replay, and a queued job system. |
 | **Traffic Monitor** | Live per-link/node throughput, utilization, configured delay/loss/jitter, charts, and CSV/JSON export. |
 | **Throughput Matrix** | Bounded iperf3 N×N pair matrix with a heatmap and CSV/JSON export. |
 | **Experiment History** | Reopen, compare, and export recent completed runs from browser-local storage. |
@@ -112,10 +112,10 @@ package.json            # Frontend test/tooling manifest
 | Path | Page |
 |------|------|
 | `/` | Dashboard — constellation statistics, simulation playback, GoNetem status, routing controls |
-| `/world` | 3D Globe — visualisation, node inspector, link isolation, playback, and path highlighting |
+| `/world` | 3D Globe — visualisation, node inspector, link delete/restore, link isolation, playback, and path highlighting |
 | `/nodes` | Node Explorer — search, filter, sort, favorite, inspect, trace paths, check health, and export |
 | `/topology` | Network Topology — graph of nodes/links with filters, partitions, path highlight, and inspector |
-| `/traffic` | Traffic Generator — presets, endpoint swap, queued jobs, history, and replay |
+| `/traffic` | Traffic Generator — multi-endpoint all-pairs flows, automatic ports, presets, swap, queued jobs, history, and replay |
 | `/monitor` | Traffic Monitor — live link/node throughput, configured metrics, and export |
 | `/matrix` | Traffic Matrix — bounded pair throughput heatmap and export |
 | `/new_project` | New Project — build a constellation from scratch |
@@ -147,6 +147,17 @@ it after loading or replacing a Walker project. If addressing and routing are
 already applied, re-apply them before running traffic so the new endpoints
 receive routes.
 
+## Traffic Generation
+
+The Traffic Generator accepts multiple sources and multiple destinations.
+**Add to Queue** and **Run Now** create one queued flow for every ordered
+source-to-destination pair, including self-pairs, using the shared tool
+parameters. One action generates at most 100 pairs, and generated flows start
+0.1 seconds apart. iperf3 server ports are assigned automatically per flow; the
+hping3 destination port stays a packet parameter. Because 0 Mbps is unlimited,
+multi-flow UDP runs require a finite bandwidth so the flows do not saturate the
+links and break iperf3's control connection.
+
 ## Traffic Monitor
 
 The Monitor page samples `/api/links/usage`, `/api/links`, and `/api/status`
@@ -167,12 +178,12 @@ as CSV or JSON. Pairs cannot be cancelled in this phase.
 
 ## Traffic Presets and Replay
 
-The Traffic form can save the current tool, endpoints, and options as a named
-preset in browser-local storage (up to 20, case-insensitive names). Presets can
-be applied, overwritten, or deleted, and a Swap control exchanges source and
-destination. Queue items can be cloned as fresh queued jobs, and completed
-browser-local history rows can be replayed into the queue. Clones and replays
-never copy a job ID or start automatically.
+The Traffic form can save the current tool, source and destination sets, and
+options as a named preset in browser-local storage (up to 20, case-insensitive
+names). Presets can be applied, overwritten, or deleted, and a Swap control
+exchanges the source and destination sets. Queue items can be cloned as fresh
+queued jobs, and completed browser-local history rows can be replayed into the
+queue. Clones and replays never copy a job ID or start automatically.
 
 ## Experiment History
 
@@ -310,7 +321,9 @@ panel with its coordinates, incident link counts by category, neighbors, and
 the nearest peers by great-circle distance. **Isolate links** dims every link
 not incident to the selected node until it is turned off or the panel is
 closed. `/world?node=Sat12` deep-links to a node, and Node Explorer's detail
-panel links back to World View.
+panel links back to World View. The link panel's **Delete** action brings both
+endpoint interfaces down and then becomes **Restore**, which brings them back
+up.
 
 ## Topology Export and Health
 
@@ -347,7 +360,7 @@ browser-local; scenario runs are the server-backed experiment record.
 
 Enable **Color links by usage** in World View's Links controls to color active
 links from green (no usage) through amber to red (at or above capacity). The
-page samples `/api/links/usage` every five seconds only while the control is
+page samples `/api/links/usage` every second only while the control is
 enabled. Inactive links remain red; unknown capacity or unavailable usage data
 is gray. Usage depends on the core interface monitor and may be unavailable
 when GoNetEm is stopped or the monitor files are absent.

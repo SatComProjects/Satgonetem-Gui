@@ -281,7 +281,7 @@ not import those dependency internals.
 - Added `GET /api/links/usage` backed by the public core usage monitor, with a
   safe unavailable state and per-link utilization.
 - Added opt-in World View usage coloring (green → amber → red), sampled every
-  five seconds only while enabled.
+  second only while enabled.
 - Added the workspace specification, ADR 0007, Vitest formatting/models, and
   Playwright workspace flows.
 

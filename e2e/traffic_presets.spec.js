@@ -32,9 +32,11 @@ test("traffic presets save, apply, swap, survive reload, and delete", async ({
   await mockTraffic(page);
   await page.goto("/traffic");
   await expect(page.locator("#tg-src option")).toHaveCount(3);
+  await expect(page.locator("#tg-src")).toHaveValues(["Gnd0"]);
+  await expect(page.locator("#tg-dst")).toHaveValues(["Gnd1"]);
 
-  await page.locator("#tg-src").selectOption("Gnd0");
-  await page.locator("#tg-dst").selectOption("Gnd2");
+  await page.locator("#tg-src").selectOption(["Gnd0", "Gnd1"]);
+  await page.locator("#tg-dst").selectOption(["Gnd1", "Gnd2"]);
   await page.locator("#tg-tool").selectOption("ping");
   await page.locator("#tg-ping-count").fill("7");
   await page.locator("#tg-preset-name").fill("Demo ping");
@@ -47,25 +49,42 @@ test("traffic presets save, apply, swap, survive reload, and delete", async ({
     page.locator('#tg-preset-select option[value="Demo ping"]'),
   ).toHaveCount(1);
 
-  await page.locator("#tg-src").selectOption("Gnd1");
+  const stored = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("sgnt_traffic_presets")),
+  );
+  expect(stored.version).toBe(2);
+  expect(stored.presets[0].fields.sources).toEqual(["Gnd0", "Gnd1"]);
+  expect(stored.presets[0].fields.destinations).toEqual(["Gnd1", "Gnd2"]);
+  expect(stored.presets[0].fields).not.toHaveProperty("port");
+
+  await page.locator("#tg-src").selectOption(["Gnd2"]);
+  await page.locator("#tg-dst").selectOption(["Gnd0"]);
   await page.locator("#tg-ping-count").fill("3");
   await page.locator("#tg-preset-apply").click();
 
-  await expect(page.locator("#tg-src")).toHaveValue("Gnd0");
-  await expect(page.locator("#tg-dst")).toHaveValue("Gnd2");
+  await expect(page.locator("#tg-src")).toHaveValues(["Gnd0", "Gnd1"]);
+  await expect(page.locator("#tg-dst")).toHaveValues(["Gnd1", "Gnd2"]);
   await expect(page.locator("#tg-ping-count")).toHaveValue("7");
+  await expect(page.locator("#tg-pair-count")).toHaveText(
+    "2 sources × 2 destinations = 4 flows",
+  );
 
   await page.locator("#tg-swap").click();
-  await expect(page.locator("#tg-src")).toHaveValue("Gnd2");
-  await expect(page.locator("#tg-dst")).toHaveValue("Gnd0");
+  await expect(page.locator("#tg-src")).toHaveValues(["Gnd1", "Gnd2"]);
+  await expect(page.locator("#tg-dst")).toHaveValues(["Gnd0", "Gnd1"]);
 
   await page.reload();
   await expect(page.locator("#tg-src option")).toHaveCount(3);
   await expect(
     page.locator('#tg-preset-select option[value="Demo ping"]'),
   ).toHaveCount(1);
-
+  await page.locator("#tg-src").selectOption(["Gnd2"]);
+  await page.locator("#tg-dst").selectOption(["Gnd0"]);
   await page.locator("#tg-preset-select").selectOption("Demo ping");
+  await page.locator("#tg-preset-apply").click();
+  await expect(page.locator("#tg-src")).toHaveValues(["Gnd0", "Gnd1"]);
+  await expect(page.locator("#tg-dst")).toHaveValues(["Gnd1", "Gnd2"]);
+
   await page.locator("#tg-preset-delete").click();
   await expect(page.locator("#tg-preset-msg")).toContainText(
     "Deleted preset Demo ping",
@@ -73,6 +92,92 @@ test("traffic presets save, apply, swap, survive reload, and delete", async ({
   await expect(
     page.locator('#tg-preset-select option[value="Demo ping"]'),
   ).toHaveCount(0);
+});
+
+test("legacy version 1 presets migrate and still apply after reload", async ({
+  page,
+}) => {
+  await mockTraffic(page);
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "sgnt_traffic_presets",
+      JSON.stringify({
+        version: 1,
+        presets: [
+          {
+            name: "Legacy ping",
+            fields: {
+              tool: "ping",
+              src: "Gnd2",
+              dst: "Gnd0",
+              delay: "0",
+              pingCount: "5",
+              pingTimeout: "1",
+              pingInterval: "0.2",
+              pingSize: "56",
+            },
+          },
+        ],
+      }),
+    );
+  });
+
+  await page.goto("/traffic");
+  await expect(
+    page.locator('#tg-preset-select option[value="Legacy ping"]'),
+  ).toHaveCount(1);
+
+  await page.locator("#tg-preset-select").selectOption("Legacy ping");
+  await page.locator("#tg-preset-apply").click();
+  await expect(page.locator("#tg-src")).toHaveValues(["Gnd2"]);
+  await expect(page.locator("#tg-dst")).toHaveValues(["Gnd0"]);
+  await expect(page.locator("#tg-ping-count")).toHaveValue("5");
+
+  await page.reload();
+  await expect(
+    page.locator('#tg-preset-select option[value="Legacy ping"]'),
+  ).toHaveCount(1);
+  await page.locator("#tg-preset-select").selectOption("Legacy ping");
+  await page.locator("#tg-preset-apply").click();
+  await expect(page.locator("#tg-src")).toHaveValues(["Gnd2"]);
+  await expect(page.locator("#tg-dst")).toHaveValues(["Gnd0"]);
+});
+
+test("applying a preset reports endpoints that are no longer available", async ({
+  page,
+}) => {
+  await mockTraffic(page);
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "sgnt_traffic_presets",
+      JSON.stringify({
+        version: 2,
+        presets: [
+          {
+            name: "Partly missing",
+            fields: {
+              tool: "ping",
+              sources: ["Gnd0", "Gone"],
+              destinations: ["Gnd2", "AlsoGone"],
+              delay: "0",
+              pingCount: "4",
+            },
+          },
+        ],
+      }),
+    );
+  });
+
+  await page.goto("/traffic");
+  await page.locator("#tg-preset-select").selectOption("Partly missing");
+  await page.locator("#tg-preset-apply").click();
+
+  await expect(page.locator("#tg-src")).toHaveValues(["Gnd0"]);
+  await expect(page.locator("#tg-dst")).toHaveValues(["Gnd2"]);
+  await expect(page.locator("#tg-preset-msg")).toContainText("source Gone");
+  await expect(page.locator("#tg-preset-msg")).toContainText(
+    "destination AlsoGone",
+  );
 });
 
 test("queue clone and history replay enqueue fresh items", async ({ page }) => {
@@ -116,8 +221,8 @@ test("queue clone and history replay enqueue fresh items", async ({ page }) => {
 
   await page.goto("/traffic");
   await expect(page.locator("#tg-src option")).toHaveCount(3);
-  await page.locator("#tg-src").selectOption("Gnd0");
-  await page.locator("#tg-dst").selectOption("Gnd1");
+  await page.locator("#tg-src").selectOption(["Gnd0"]);
+  await page.locator("#tg-dst").selectOption(["Gnd1"]);
   await page.locator("#tg-tool").selectOption("ping");
   await page.locator("#tg-add-queue").click();
 

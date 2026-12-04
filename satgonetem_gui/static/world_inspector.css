@@ -158,6 +158,35 @@
   background: #b91c1c;
 }
 
+/* Restore shares the Delete slot but reads as a recovery action: a subdued
+ * button tinted green instead of the destructive red. */
+.world-inspector .wi-actions .button.secondary {
+  border-color: rgba(74, 222, 128, 0.4);
+  background: rgba(34, 197, 94, 0.14);
+  color: #86efac;
+}
+
+.world-inspector .wi-actions .button.secondary:hover:not(:disabled) {
+  border-color: rgba(74, 222, 128, 0.65);
+  background: rgba(34, 197, 94, 0.24);
+  color: #bbf7d0;
+}
+
+.world-inspector .wi-actions .button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* Link state tracks the last action result. The colour is an accent only;
+ * the Active/Down text carries the meaning. */
+#world-link-state[data-state="active"] {
+  color: var(--ok);
+}
+
+#world-link-state[data-state="down"] {
+  color: var(--bad);
+}
+
 .rt-table-wrap {
   max-height: 170px;
   overflow: auto;

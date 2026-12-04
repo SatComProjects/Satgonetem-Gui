@@ -60,6 +60,35 @@ export function linkCategory(link) {
   return "orbital";
 }
 
+/**
+ * Describe the state toggle offered by the link inspector.
+ *
+ * An unknown link is treated as active so a stale reference falls back to the
+ * familiar Delete action. All values are derived locally; this helper performs
+ * no DOM or HTTP work.
+ *
+ * @param {object|null} link - Link record with an optional `is_active` flag.
+ * @returns {{
+ *   is_active: boolean,
+ *   state_label: string,
+ *   label: string,
+ *   action: "down"|"up",
+ *   endpoint: string,
+ *   next_is_active: boolean,
+ * }}
+ */
+export function linkToggleAction(link) {
+  const isActive = link?.is_active !== false;
+  return {
+    is_active: isActive,
+    state_label: isActive ? "Active" : "Down",
+    label: isActive ? "Delete" : "Restore",
+    action: isActive ? "down" : "up",
+    endpoint: isActive ? "/api/links/down" : "/api/links/up",
+    next_is_active: !isActive,
+  };
+}
+
 /** Summarize the links incident to one node. */
 export function summarizeLinks(links, name) {
   const key = String(name ?? "");

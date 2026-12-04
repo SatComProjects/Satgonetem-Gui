@@ -9,8 +9,8 @@ QUEUE_MODULE = PACKAGE / "static" / "queue.js"
 HISTORY_PANEL_MODULE = PACKAGE / "static" / "history_panel.js"
 TRAFFIC_PLOTS_MODULE = PACKAGE / "static" / "traffic_plots.js"
 
-QUEUE_SCRIPT = "/static/queue.js?v=26"
-QUEUE_IMPORT = "./queue.js?v=26"
+QUEUE_SCRIPT = "/static/queue.js?v=29"
+QUEUE_IMPORT = "./queue.js?v=29"
 QUEUE_MODEL_IMPORT = "./queue_model.js?v=4"
 HISTORY_MODEL_IMPORT = "./history_model.js?v=1"
 TRAFFIC_PLOTS_MODEL_IMPORT = "./traffic_plots_model.js?v=1"
@@ -33,7 +33,7 @@ COVERAGE_MODEL_IMPORT = "./coverage_model.js?v=1"
 TOPOLOGY_HEALTH_MODULE = PACKAGE / "static" / "topology_health.js"
 TOPOLOGY_HEALTH_MODEL_IMPORT = "./topology_health_model.js?v=1"
 TRAFFIC_MODULE = PACKAGE / "static" / "traffic.js"
-TRAFFIC_PRESETS_IMPORT = "./traffic_presets.js?v=1"
+TRAFFIC_PRESETS_IMPORT = "./traffic_presets.js?v=2"
 SHORTCUTS_MODULE = PACKAGE / "static" / "shortcuts.js"
 SHORTCUTS_MODEL_IMPORT = "./shortcuts_model.js?v=1"
 LINK_BUDGET_MODULE = PACKAGE / "static" / "link_budget.js"
@@ -50,6 +50,9 @@ EXPERIMENTS_MODULE = PACKAGE / "static" / "experiments.js"
 EXPERIMENTS_MODEL_IMPORT = "./experiments_model.js?v=2"
 NODES_MODULE = PACKAGE / "static" / "nodes.js"
 WORLD_MODULE = PACKAGE / "static" / "world.js"
+WORLD_INSPECTOR_MODULE = PACKAGE / "static" / "world_inspector.js"
+WORLD_COVERAGE_MODULE = PACKAGE / "static" / "world_coverage.js"
+WORLD_MODEL_IMPORT = "./world_model.js?v=4"
 
 
 def test_path_controllers_import_the_versioned_model() -> None:
@@ -104,6 +107,12 @@ def test_shortcuts_module_imports_the_versioned_model() -> None:
 def test_traffic_page_imports_the_versioned_preset_model() -> None:
     """The traffic form uses one cache-busted preset model."""
     assert f'"{TRAFFIC_PRESETS_IMPORT}"' in TRAFFIC_MODULE.read_text(encoding="utf-8")
+
+
+def test_world_controllers_import_the_same_versioned_model() -> None:
+    """World View, the inspector, and coverage share one cache-busted model."""
+    for path in (WORLD_MODULE, WORLD_INSPECTOR_MODULE, WORLD_COVERAGE_MODULE):
+        assert f'"{WORLD_MODEL_IMPORT}"' in path.read_text(encoding="utf-8")
 
 
 def test_topology_health_imports_the_versioned_model() -> None:
