@@ -120,6 +120,8 @@ class NetworkController(Protocol):
 
     def set_link_down(self, topology: Any, src: str, dst: str) -> dict[str, Any]: ...
 
+    def set_link_up(self, topology: Any, src: str, dst: str) -> dict[str, Any]: ...
+
 
 class InterfaceCaptureController(Protocol):
     """Live packet capture streaming into a local analyzer."""

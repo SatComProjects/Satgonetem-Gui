@@ -84,6 +84,8 @@ ASYNC_ENDPOINTS = [
     routing.api_routing_delete,
     routing.api_gonetem_start,
     routing.api_gonetem_stop,
+    routing.api_link_down,
+    routing.api_link_up,
 ]
 
 

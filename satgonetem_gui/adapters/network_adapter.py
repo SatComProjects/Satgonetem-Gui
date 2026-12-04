@@ -167,6 +167,21 @@ class NetworkAdapter:
 
     def set_link_down(self, topology: Any, src: str, dst: str) -> dict[str, Any]:
         """Bring both endpoint interfaces of the link between *src* and *dst* down."""
+        return self._set_link_state(topology, src, dst, up=False)
+
+    def set_link_up(self, topology: Any, src: str, dst: str) -> dict[str, Any]:
+        """Bring both endpoint interfaces of the link between *src* and *dst* up."""
+        return self._set_link_state(topology, src, dst, up=True)
+
+    def _set_link_state(
+        self,
+        topology: Any,
+        src: str,
+        dst: str,
+        *,
+        up: bool,
+    ) -> dict[str, Any]:
+        """Find the link in either endpoint order and set both interfaces."""
         endpoints = {src, dst}
         links = getattr(topology, "links", None)
         values = links.values() if isinstance(links, dict) else (links or [])
@@ -179,13 +194,20 @@ class NetworkAdapter:
                 break
         if target_link is None:
             raise LookupError(f"Link not found between {src} and {dst}.")
-        topology.set_link_state(target_link, False)
+        topology.set_link_state(target_link, up)
+        state = "up" if up else "down"
         return {
             "ok": True,
             "src": target_link.source.name,
             "dst": target_link.target.name,
-            "is_active": False,
-            "message": f"Link {target_link.source.name} <-> {target_link.target.name} brought down.",
+            "is_active": bool(
+                getattr(target_link, "is_active", up)
+                and getattr(target_link, "admin_up", up)
+            ),
+            "message": (
+                f"Link {target_link.source.name} <-> {target_link.target.name} "
+                f"brought {state}."
+            ),
         }
 
     def _gonetem_address(self) -> tuple[str, int]:

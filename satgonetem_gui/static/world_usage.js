@@ -10,7 +10,7 @@ import { api } from "./api.js?v=4";
 import { byId, setStatus } from "./dom.js";
 import { linkKey } from "./path_model.js?v=1";
 
-const USAGE_POLL_MS = 5000;
+const USAGE_POLL_MS = 1000;
 
 /**
  * Build the link-usage controller.

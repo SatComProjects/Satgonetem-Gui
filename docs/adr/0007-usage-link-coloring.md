@@ -24,7 +24,7 @@ against the net-logger output in this environment, so usage may be unavailable.
 3. When containers are stopped, return `available=false` with an explanatory
    note instead of an error. Monitor exceptions degrade the same way.
 4. World View adds an opt-in checkbox. When enabled, it samples usage every
-   five seconds (not with the 2 s topology poll), colors active links green →
+   second (not with the 2 s topology poll), colors active links green →
    amber → red, keeps inactive links red, and still applies forwarding-path
    width/dimming. Missing entries mean zero usage when the sample is available;
    unknown capacity is neutral gray.
@@ -35,8 +35,8 @@ against the net-logger output in this environment, so usage may be unavailable.
 - Usage coloring is explicitly opt-in and may show "unavailable" when the core
   monitor files are absent or containers are stopped.
 - The UI does not invent traffic: unavailable data is gray, not green.
-- Sampling scans the core interface files every five seconds while enabled; a
-  very large topology may need a lower rate or a core-side sampler later.
+- Sampling scans the core interface files every second while enabled; a very
+  large topology may need a lower rate or a core-side sampler later.
 - Utilization is instantaneous and unidirectional as reported by the core; it
   is not a time series.
 

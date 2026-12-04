@@ -28,6 +28,7 @@ import { destroyCharts, plotResult } from "./traffic_plots.js?v=1";
 
 const JQ_KEY = "sgnt_traffic_queue";
 const MAX_POLL_FAILURES = 5;
+const START_STAGGER_MS = 100;
 
 const jq = { items: [], timers: {} };
 let storageSync = false;
@@ -240,13 +241,21 @@ function jqRender() {
   jqUpdateBadge();
 }
 
-function jqAdd(item) {
-  jq.items = addItem(jq.items, item);
-  const created = jq.items[jq.items.length - 1];
+function jqAddMany(items) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const ids = [];
+  for (const item of items) {
+    jq.items = addItem(jq.items, item);
+    ids.push(jq.items[jq.items.length - 1].id);
+  }
   jqSave();
   jqRender();
   jqExpand();
-  return created.id;
+  return ids;
+}
+
+function jqAdd(item) {
+  return jqAddMany([item])[0];
 }
 
 function jqClone(id) {
@@ -279,9 +288,14 @@ function jqClear() {
 }
 
 function jqStartAll() {
-  for (const item of startableItems(jq.items)) {
-    jqStartOne(item.id);
-  }
+  const items = startableItems(jq.items);
+  items.forEach((item, index) => {
+    if (index === 0) {
+      jqStartOne(item.id);
+      return;
+    }
+    setTimeout(() => jqStartOne(item.id), index * START_STAGGER_MS);
+  });
 }
 
 function jqStartOne(id) {
@@ -523,4 +537,4 @@ async function jqPlot(id) {
 
 queueInit();
 
-export { jqAdd, jqStartNow, jqStartOne };
+export { jqAdd, jqAddMany, jqStartNow, jqStartOne };

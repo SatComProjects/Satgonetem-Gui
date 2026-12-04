@@ -443,6 +443,16 @@ class LinkDownResponse(BaseModel):
     message: str
 
 
+class LinkUpRequest(LinkDownRequest):
+    """Request to restore both endpoint interfaces of a link."""
+
+
+class LinkUpResponse(LinkDownResponse):
+    """Result of restoring a link's endpoint interfaces."""
+
+    is_active: bool = True
+
+
 class NodeSummary(BaseModel):
     """Node list entry."""
 
