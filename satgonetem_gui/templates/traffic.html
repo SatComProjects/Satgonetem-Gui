@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block head %}
-  <link rel="stylesheet" href="/static/traffic.css?v=1">
+  <link rel="stylesheet" href="/static/traffic.css?v=2">
 {% endblock %}
 
 {% block content %}
@@ -55,13 +55,22 @@
       </div>
 
       <div class="form-row endpoint-row">
-        <label for="tg-src">Source
-          <select id="tg-src"></select>
+        <label for="tg-src">Sources
+          <select id="tg-src" multiple size="6"
+                  aria-describedby="tg-endpoint-hint tg-pair-count"></select>
         </label>
-        <button type="button" class="button small secondary swap-btn" id="tg-swap" aria-label="Swap source and destination">Swap</button>
-        <label for="tg-dst">Destination
-          <select id="tg-dst"></select>
+        <button type="button" class="button small secondary swap-btn" id="tg-swap" aria-label="Swap the selected sources and destinations">Swap</button>
+        <label for="tg-dst">Destinations
+          <select id="tg-dst" multiple size="6"
+                  aria-describedby="tg-endpoint-hint tg-pair-count"></select>
         </label>
+        <div class="endpoint-meta">
+          <p class="endpoint-hint muted" id="tg-endpoint-hint">
+            Ctrl/Cmd-click to select several endpoints. Every source is paired
+            with every destination, including the same node on both sides.
+          </p>
+          <p class="pair-count" id="tg-pair-count" aria-live="polite" aria-atomic="true">0 sources × 0 destinations = 0 flows</p>
+        </div>
       </div>
 
       <!-- iperf3 options -->
@@ -76,10 +85,11 @@
           <label>Duration (s)
             <input type="number" id="tg-duration" value="10" min="1">
           </label>
-          <label>Port
-            <input type="number" id="tg-port" value="5201" min="1" max="65535">
-          </label>
         </div>
+        <p class="field-note muted" id="tg-port-note">
+          iperf3 server ports are assigned automatically per flow; no manual
+          port is needed.
+        </p>
         <div class="form-row">
           <label>Bandwidth (Mbps)
             <input type="number" id="tg-bandwidth" value="0" min="0" step="1">
@@ -91,6 +101,10 @@
             <input type="number" id="tg-interval" value="1" min="0.1" step="0.1">
           </label>
         </div>
+        <p class="field-note muted" id="tg-bandwidth-note">
+          0 Mbps means unlimited. For UDP, set a finite rate when running
+          several flows.
+        </p>
         <div class="form-row" id="tg-tcp-opts">
           <label>Congestion Control
             <select id="tg-cc">
@@ -179,5 +193,5 @@
 
 </div>
 
-<script type="module" src="/static/traffic.js?v=21"></script>
+<script type="module" src="/static/traffic.js?v=24"></script>
 {% endblock %}

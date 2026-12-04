@@ -266,9 +266,14 @@ def test_network_adapter_set_link_down_matches_either_direction() -> None:
         admin_up=True,
     )
     calls: list[tuple[object, bool]] = []
+
+    def set_state(target_link, up: bool) -> None:
+        calls.append((target_link, up))
+        target_link.admin_up = up
+
     topology = SimpleNamespace(
         links={0: link},
-        set_link_state=lambda target_link, up: calls.append((target_link, up)),
+        set_link_state=set_state,
     )
 
     result = adapter.set_link_down(topology, "Sat1", "Sat0")
@@ -284,6 +289,63 @@ def test_network_adapter_set_link_down_matches_either_direction() -> None:
 
     with pytest.raises(LookupError, match="Link not found"):
         adapter.set_link_down(topology, "Sat0", "Gnd9")
+
+
+def test_network_adapter_set_link_up_matches_either_direction() -> None:
+    """set_link_up finds the link regardless of src/dst order and calls set_link_state(..., True)."""
+    adapter = NetworkAdapter()
+    link = SimpleNamespace(
+        source=SimpleNamespace(name="Sat0"),
+        target=SimpleNamespace(name="Sat1"),
+        is_active=True,
+        admin_up=False,
+    )
+    calls: list[tuple[object, bool]] = []
+
+    def set_state(target_link, up: bool) -> None:
+        calls.append((target_link, up))
+        target_link.admin_up = up
+
+    topology = SimpleNamespace(
+        links={0: link},
+        set_link_state=set_state,
+    )
+
+    result = adapter.set_link_up(topology, "Sat1", "Sat0")
+
+    assert calls == [(link, True)]
+    assert result == {
+        "ok": True,
+        "src": "Sat0",
+        "dst": "Sat1",
+        "is_active": True,
+        "message": "Link Sat0 <-> Sat1 brought up.",
+    }
+
+    with pytest.raises(LookupError, match="Link not found"):
+        adapter.set_link_up(topology, "Sat0", "Gnd9")
+
+
+def test_network_adapter_set_link_up_keeps_an_inactive_link_down() -> None:
+    """Pinning admin_up does not fake an inactive geometry link as active."""
+    adapter = NetworkAdapter()
+    link = SimpleNamespace(
+        source=SimpleNamespace(name="Sat0"),
+        target=SimpleNamespace(name="Sat1"),
+        is_active=False,
+        admin_up=False,
+    )
+
+    def set_state(target_link, up: bool) -> None:
+        target_link.admin_up = up
+
+    topology = SimpleNamespace(links={0: link}, set_link_state=set_state)
+
+    result = adapter.set_link_up(topology, "Sat0", "Sat1")
+
+    assert result["ok"] is True
+    assert result["is_active"] is False
+    assert link.admin_up is True
 
 
 @pytest.mark.anyio
@@ -317,6 +379,68 @@ async def test_routing_service_bring_link_down_requires_running_containers() -> 
     assert result["is_active"] is False
 
 
+@pytest.mark.anyio
+async def test_routing_service_bring_link_up_requires_running_containers() -> None:
+    """bring_link_up rejects stopped containers with 409 and succeeds when running."""
+
+    class LinkUpNetwork:
+        def set_link_up(self, _topology, src: str, dst: str):
+            return {
+                "ok": True,
+                "src": src,
+                "dst": dst,
+                "is_active": True,
+                "message": f"Link {src} <-> {dst} brought up.",
+            }
+
+    stopped = RoutingService(
+        TopologyService(_loaded_session(), FakeReader(gonetem=False)),
+        LinkUpNetwork(),
+    )
+    with pytest.raises(APIError) as err:
+        await stopped.bring_link_up("Sat0", "Sat1")
+    assert err.value.status_code == 409
+
+    running = RoutingService(
+        TopologyService(_loaded_session(), FakeReader(gonetem=True)),
+        LinkUpNetwork(),
+    )
+    result = await running.bring_link_up("Sat0", "Sat1")
+    assert result["ok"] is True
+    assert result["is_active"] is True
+
+
+@pytest.mark.anyio
+async def test_routing_service_bring_link_up_maps_controller_errors() -> None:
+    """bring_link_up maps LookupError to 404 and ValueError to 400."""
+
+    class MissingLinkNetwork:
+        def set_link_up(self, _topology, src: str, dst: str):
+            raise LookupError(f"Link not found between {src} and {dst}.")
+
+    class InvalidLinkNetwork:
+        def set_link_up(self, _topology, _src: str, _dst: str):
+            raise ValueError("Link endpoints are invalid.")
+
+    running_topology = TopologyService(_loaded_session(), FakeReader(gonetem=True))
+    lookup = RoutingService(running_topology, MissingLinkNetwork())
+    with pytest.raises(APIError) as missing:
+        await lookup.bring_link_up("Sat0", "Gnd9")
+    assert missing.value.status_code == 404
+
+    invalid = RoutingService(
+        TopologyService(_loaded_session(), FakeReader(gonetem=True)),
+        InvalidLinkNetwork(),
+    )
+    with pytest.raises(APIError) as bad:
+        await invalid.bring_link_up("Sat0", "Sat1")
+    assert bad.value.status_code == 400
+
+    with pytest.raises(APIError) as same_name:
+        await lookup.bring_link_up("Sat0", " Sat0 ")
+    assert same_name.value.status_code == 400
+
+
 def test_capture_and_link_down_api_routes_without_project(client) -> None:
     """Both endpoints return the common 404 envelope when no project is loaded."""
     cap = client.post("/api/nodes/Sat0/interfaces/eth0/capture")
@@ -326,3 +450,13 @@ def test_capture_and_link_down_api_routes_without_project(client) -> None:
     down = client.post("/api/links/down", json={"src": "Sat0", "dst": "Sat1"})
     assert down.status_code == 404
     assert down.json()["ok"] is False
+
+
+def test_link_up_api_route_without_project(client) -> None:
+    """POST /api/links/up is registered and returns the common 404 envelope without a project."""
+    paths = client.get("/openapi.json").json()["paths"]
+    assert "/api/links/up" in paths
+
+    response = client.post("/api/links/up", json={"src": "Sat0", "dst": "Sat1"})
+    assert response.status_code == 404
+    assert response.json()["ok"] is False

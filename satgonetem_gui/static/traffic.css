@@ -129,7 +129,7 @@
 .form-row.endpoint-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: end;
+  align-items: start;
   gap: 10px;
 }
 
@@ -138,13 +138,85 @@
   min-width: 0;
 }
 
+.endpoint-row select[multiple] {
+  width: 100%;
+  min-height: 172px;
+  padding: 4px;
+  border: 1px solid #2a394b;
+  border-radius: 10px;
+  background:
+    linear-gradient(180deg, rgba(61, 169, 252, 0.05), transparent 42%),
+    var(--input-bg);
+  color: var(--text);
+  font-size: 0.88rem;
+  line-height: 1.25;
+  accent-color: var(--accent);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.endpoint-row select[multiple] option {
+  padding: 5px 7px;
+  border-radius: 6px;
+}
+
+.endpoint-row select[multiple] option:checked {
+  background: linear-gradient(
+    90deg,
+    rgba(61, 169, 252, 0.36),
+    rgba(61, 169, 252, 0.16)
+  );
+  color: var(--text);
+}
+
 .endpoint-row .swap-btn {
-  align-self: end;
+  align-self: start;
   flex: 0 0 auto;
+  margin-top: 1.75rem;
   padding: 7px 12px;
   font-size: 0.85rem;
   line-height: 1.35;
   white-space: nowrap;
+}
+
+.endpoint-meta {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-width: 0;
+}
+
+.endpoint-hint {
+  flex: 1 1 320px;
+  margin: 0;
+  line-height: 1.4;
+}
+
+.pair-count {
+  flex: 0 0 auto;
+  margin: 0 0 0 auto;
+  padding: 4px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.pair-count.is-over {
+  border-color: var(--bad-border);
+  color: var(--bad);
+}
+
+.field-note {
+  margin: 8px 0 10px;
+  font-size: 0.82rem;
+  line-height: 1.4;
 }
 
 .addressability-panel {
@@ -220,8 +292,17 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .endpoint-row select[multiple] {
+    min-height: 148px;
+  }
+
   .endpoint-row .swap-btn {
     justify-self: stretch;
+    margin-top: 0;
     padding-block: 8px;
+  }
+
+  .pair-count {
+    margin-left: 0;
   }
 }

@@ -3,7 +3,8 @@
  *
  * Renders the selected satellite/ground-station panel (including live routing,
  * MPLS, forwarding tables, and non-blocking Wireshark interface capture),
- * plus a link panel with a Delete action that downs both endpoint interfaces.
+ * plus a link panel whose action brings both endpoint interfaces down
+ * (Delete) or restores them (Restore).
  */
 
 import { api } from "./api.js?v=4";
@@ -18,9 +19,10 @@ import {
 } from "./routing_tables_view.js?v=1";
 import {
   formatCoordinate,
+  linkToggleAction,
   nearestPeers,
   summarizeLinks,
-} from "./world_model.js?v=3";
+} from "./world_model.js?v=4";
 
 /**
  * Render a node's interfaces table with per-interface Capture buttons.
@@ -60,7 +62,8 @@ function renderInspectorInterfacesHtml(nodeName, interfaces) {
  * @param {Function} deps.resolveCoverageEntity - (entity) => satellite name|null.
  * @param {Function} deps.selectCoverageSatellite - (name|null) => void.
  * @param {Function} deps.rerenderLinks - Rebuild the Cesium link primitives.
- * @param {Function} [deps.onLinkChanged] - Called after a link is brought down.
+ * @param {Function} [deps.onLinkChanged] - Called after a link is brought down
+ *   or restored.
  * @returns {Object} Selection, rendering, and control-binding operations.
  */
 export function createWorldInspector({
@@ -184,6 +187,33 @@ export function createWorldInspector({
     setStatus(byId("world-link-msg"), "");
   }
 
+  /**
+   * Paint the link state and its Delete/Restore action.
+   *
+   * @param {object} link - Selected link record.
+   * @param {boolean} [disabled] - Disable the action while a request is in flight.
+   * @returns {object} Applied action state (see linkToggleAction).
+   */
+  function applyLinkToggle(link, disabled = false) {
+    const action = linkToggleAction(link);
+    const state = byId("world-link-state");
+    if (state) {
+      state.textContent = action.state_label;
+      state.dataset.state = action.is_active ? "active" : "down";
+    }
+    const button = byId("world-link-delete");
+    if (button) {
+      button.textContent = action.label;
+      button.classList.toggle("danger", action.is_active);
+      button.classList.toggle("secondary", !action.is_active);
+      button.dataset.linkAction = action.action;
+      button.disabled = disabled;
+      if (disabled) button.setAttribute("aria-busy", "true");
+      else button.removeAttribute("aria-busy");
+    }
+    return action;
+  }
+
   function selectLink(link) {
     if (!link || !link.src || !link.dst) {
       clearLink();
@@ -211,10 +241,7 @@ export function createWorldInspector({
           ? `${link.delay_ms} ms`
           : "—";
     }
-    const state = byId("world-link-state");
-    if (state) state.textContent = link.is_active === false ? "Down" : "Active";
-    const deleteBtn = byId("world-link-delete");
-    if (deleteBtn) deleteBtn.disabled = false;
+    applyLinkToggle(link);
     setStatus(byId("world-link-msg"), "");
     panel.hidden = false;
   }
@@ -344,30 +371,51 @@ export function createWorldInspector({
     }
   }
 
-  async function handleDeleteLink() {
+  async function handleToggleLink() {
     const link = inspector.link;
     if (!link) return;
-    const deleteBtn = byId("world-link-delete");
     const msgEl = byId("world-link-msg");
-    if (deleteBtn) deleteBtn.disabled = true;
-    setStatus(msgEl, `Bringing down ${link.src} ↔ ${link.dst}...`);
+    const previous = applyLinkToggle(link, true);
+    setStatus(
+      msgEl,
+      previous.is_active
+        ? `Bringing down ${link.src} ↔ ${link.dst}...`
+        : `Restoring ${link.src} ↔ ${link.dst}...`,
+    );
     try {
-      const result = await api.post("/api/links/down", {
+      const result = await api.post(previous.endpoint, {
         src: link.src,
         dst: link.dst,
       });
-      setStatus(
-        msgEl,
-        result.message || `Link ${link.src} ↔ ${link.dst} brought down.`,
-      );
-      const state = byId("world-link-state");
-      if (state) state.textContent = "Down";
-      if (typeof onLinkChanged === "function") {
-        await onLinkChanged();
+      link.is_active =
+        typeof result?.is_active === "boolean"
+          ? result.is_active
+          : previous.next_is_active;
+      const next = linkToggleAction(link);
+      if (inspector.link === link) {
+        applyLinkToggle(link);
+        setStatus(
+          msgEl,
+          result?.message ||
+            (next.is_active
+              ? `Link ${link.src} ↔ ${link.dst} restored.`
+              : `Link ${link.src} ↔ ${link.dst} brought down.`),
+        );
       }
     } catch (error) {
-      setStatus(msgEl, error?.message || "Failed to bring link down.", true);
-      if (deleteBtn) deleteBtn.disabled = false;
+      link.is_active = previous.is_active;
+      if (inspector.link === link) {
+        applyLinkToggle(link);
+        setStatus(
+          msgEl,
+          error?.message || "Failed to update link state.",
+          true,
+        );
+      }
+      return;
+    }
+    if (typeof onLinkChanged === "function") {
+      await onLinkChanged();
     }
   }
 
@@ -412,7 +460,7 @@ export function createWorldInspector({
     return handler;
   }
 
-  /** Wire inspector controls, refresh/capture actions, and link delete controls. */
+  /** Wire inspector controls, refresh/capture actions, and the link state toggle. */
   function bindControls() {
     const isolate = byId("world-isolate-links");
     if (isolate) {
@@ -432,7 +480,7 @@ export function createWorldInspector({
     });
     byId("world-link-close")?.addEventListener("click", clearLink);
     byId("world-link-delete")?.addEventListener("click", () => {
-      void handleDeleteLink();
+      void handleToggleLink();
     });
   }
 

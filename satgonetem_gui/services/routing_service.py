@@ -242,10 +242,22 @@ class RoutingService:
 
     async def bring_link_down(self, src: str, dst: str) -> dict[str, Any]:
         """Bring both endpoint interfaces of the link between *src* and *dst* down."""
+        return await self._bring_link(src, dst, up=False)
+
+    async def bring_link_up(self, src: str, dst: str) -> dict[str, Any]:
+        """Bring both endpoint interfaces of the link between *src* and *dst* up."""
+        return await self._bring_link(src, dst, up=True)
+
+    async def _bring_link(self, src: str, dst: str, *, up: bool) -> dict[str, Any]:
+        """Validate, mutate, and map errors for one link-state change."""
         clean_src = src.strip()
         clean_dst = dst.strip()
         if not clean_src or not clean_dst or clean_src == clean_dst:
             raise APIError(400, "Two distinct node names are required.")
+        state = "up" if up else "down"
+        controller_method = (
+            self.controller.set_link_up if up else self.controller.set_link_down
+        )
         result: dict[str, Any] = {}
 
         async def _op() -> None:
@@ -254,11 +266,11 @@ class RoutingService:
             if not self.topology.gonetem_is_on():
                 raise APIError(
                     409,
-                    "GoNetEm containers must be running to bring a link down.",
+                    f"GoNetEm containers must be running to bring a link {state}.",
                 )
             try:
                 result = await self._run_controller(
-                    self.controller.set_link_down,
+                    controller_method,
                     topology,
                     clean_src,
                     clean_dst,
@@ -271,7 +283,7 @@ class RoutingService:
 
         await self._execute_network_mutation(
             _op,
-            log_message="Network operation failed while bringing link down.",
-            failure_message="Failed to bring link down.",
+            log_message=f"Network operation failed while bringing link {state}.",
+            failure_message=f"Failed to bring link {state}.",
         )
         return result

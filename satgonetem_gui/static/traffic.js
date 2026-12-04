@@ -2,8 +2,8 @@
 import { api } from "./api.js?v=4";
 import { byId, setStatus } from "./dom.js";
 // Keep this queue.js version in sync with the script tag in templates/base.html.
-import { jqAdd, jqStartNow, jqStartOne } from "./queue.js?v=26";
-import { buildTrafficPayload } from "./traffic_model.js";
+import { jqAddMany, jqStartNow } from "./queue.js?v=29";
+import { MAX_FLOW_PAIRS, buildTrafficItems } from "./traffic_model.js?v=1";
 import {
   PRESETS_KEY,
   findPreset,
@@ -12,7 +12,7 @@ import {
   presetFromFields,
   removePreset,
   upsertPreset,
-} from "./traffic_presets.js?v=1";
+} from "./traffic_presets.js?v=2";
 import {
   addressabilityCheckboxState,
   addressabilitySummary,
@@ -21,6 +21,53 @@ import {
 
 function setMsg(text, isError = false) {
   setStatus(byId("tg-msg"), text, isError);
+}
+
+function selectedValues(select) {
+  return select ? [...select.selectedOptions].map((option) => option.value) : [];
+}
+
+function optionValueSet(select) {
+  return new Set(select ? [...select.options].map((option) => option.value) : []);
+}
+
+function setSelectedValues(select, values) {
+  if (!select) return;
+  const wanted = new Set(values);
+  for (const option of select.options) {
+    option.selected = wanted.has(option.value);
+  }
+}
+
+function countLabel(count, singular) {
+  return `${count} ${singular}${count === 1 ? "" : "s"}`;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Start generated flows one at a time so iperf3 servers and clients do not all
+// come up in the same instant.
+const FLOW_START_STAGGER_MS = 100;
+
+/** Keep the live pair count in step with both multi-selects. */
+function updatePairCount() {
+  const element = byId("tg-pair-count");
+  if (!element) return;
+  const sources = selectedValues(byId("tg-src")).length;
+  const destinations = selectedValues(byId("tg-dst")).length;
+  const flows = sources * destinations;
+  const overLimit = flows > MAX_FLOW_PAIRS;
+  const summary =
+    `${countLabel(sources, "source")} × ` +
+    `${countLabel(destinations, "destination")} = ` +
+    `${countLabel(flows, "flow")}`;
+  element.textContent = summary;
+  element.classList.toggle("is-over", overLimit);
+  element.title = overLimit
+    ? `At most ${MAX_FLOW_PAIRS} flows can be queued at once.`
+    : "";
 }
 
 function toggleTool() {
@@ -58,9 +105,30 @@ async function loadNodes() {
     const nodes = Array.isArray(data?.nodes) ? data.nodes : [];
     const source = byId("tg-src");
     const destination = byId("tg-dst");
+    const previousSources = selectedValues(source);
+    const previousDestinations = selectedValues(destination);
     addOptions(source, nodes);
     addOptions(destination, nodes);
-    if (nodes.length > 1) destination.value = nodes[1].name;
+
+    const available = new Set(nodes.map((node) => node.name));
+    const keptSources = previousSources.filter((name) => available.has(name));
+    const keptDestinations = previousDestinations.filter((name) =>
+      available.has(name),
+    );
+    const fallbackSource = nodes.length ? [nodes[0].name] : [];
+    const fallbackDestination = nodes.length
+      ? [nodes[1]?.name || nodes[0].name]
+      : [];
+
+    setSelectedValues(
+      source,
+      keptSources.length ? keptSources : fallbackSource,
+    );
+    setSelectedValues(
+      destination,
+      keptDestinations.length ? keptDestinations : fallbackDestination,
+    );
+    updatePairCount();
   } catch (error) {
     setMsg(error.message || "Could not load traffic nodes.", true);
   }
@@ -125,12 +193,11 @@ async function toggleAddressability() {
 function formFields() {
   return {
     tool: byId("tg-tool").value,
-    src: byId("tg-src").value,
-    dst: byId("tg-dst").value,
+    sources: selectedValues(byId("tg-src")),
+    destinations: selectedValues(byId("tg-dst")),
     delay: byId("tg-delay").value,
     protocol: byId("tg-proto").value,
     duration: byId("tg-duration").value,
-    port: byId("tg-port").value,
     bandwidthMbps: byId("tg-bandwidth").value,
     parallel: byId("tg-parallel").value,
     interval: byId("tg-interval").value,
@@ -219,7 +286,7 @@ function savePreset() {
   if (!preset) {
     setPresetMsg(
       name
-        ? "Select source and destination before saving."
+        ? "Select at least one source and destination before saving."
         : "Name the preset before saving.",
       true,
     );
@@ -253,27 +320,44 @@ function applyPreset() {
   const tool = byId("tg-tool");
   if (tool) tool.value = fields.tool;
   toggleTool();
-  const missing = [];
   const source = byId("tg-src");
   const destination = byId("tg-dst");
-  if (source && [...source.options].some((option) => option.value === fields.src)) {
-    source.value = fields.src;
-  } else {
-    missing.push(`source ${fields.src}`);
+  const presetSources = Array.isArray(fields.sources) ? fields.sources : [];
+  const presetDestinations = Array.isArray(fields.destinations)
+    ? fields.destinations
+    : [];
+  const availableSources = optionValueSet(source);
+  const availableDestinations = optionValueSet(destination);
+  const appliedSources = presetSources.filter((name) =>
+    availableSources.has(name),
+  );
+  const appliedDestinations = presetDestinations.filter((name) =>
+    availableDestinations.has(name),
+  );
+  const missingSources = presetSources.filter(
+    (name) => !availableSources.has(name),
+  );
+  const missingDestinations = presetDestinations.filter(
+    (name) => !availableDestinations.has(name),
+  );
+  const missing = [];
+  if (missingSources.length) {
+    missing.push(
+      `${missingSources.length === 1 ? "source" : "sources"} ${missingSources.join(", ")}`,
+    );
   }
-  if (
-    destination &&
-    [...destination.options].some((option) => option.value === fields.dst)
-  ) {
-    destination.value = fields.dst;
-  } else {
-    missing.push(`destination ${fields.dst}`);
+  if (missingDestinations.length) {
+    missing.push(
+      `${missingDestinations.length === 1 ? "destination" : "destinations"} ${missingDestinations.join(", ")}`,
+    );
   }
+  setSelectedValues(source, appliedSources);
+  setSelectedValues(destination, appliedDestinations);
+  updatePairCount();
   setFormValue("tg-delay", fields.delay);
   setFormValue("tg-proto", fields.protocol);
   toggleProtocol();
   setFormValue("tg-duration", fields.duration);
-  setFormValue("tg-port", fields.port);
   setFormValue("tg-bandwidth", fields.bandwidthMbps);
   setFormValue("tg-parallel", fields.parallel);
   setFormValue("tg-interval", fields.interval);
@@ -294,7 +378,7 @@ function applyPreset() {
   setFormValue("tg-hping-interval", fields.hpingInterval);
   setPresetMsg(
     missing.length
-      ? `Applied ${preset.name}, but ${missing.join(" and ")} is unavailable.`
+      ? `Applied ${preset.name}, but ${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} unavailable.`
       : `Applied ${preset.name}.`,
     missing.length > 0,
   );
@@ -317,44 +401,84 @@ function deletePreset() {
 function swapEndpoints() {
   const source = byId("tg-src");
   const destination = byId("tg-dst");
-  if (!source?.value || !destination?.value) {
-    setMsg("Select both endpoints before swapping.", true);
+  const sources = selectedValues(source);
+  const destinations = selectedValues(destination);
+  if (!sources.length || !destinations.length) {
+    setMsg("Select at least one source and one destination before swapping.", true);
     return;
   }
-  const value = source.value;
-  source.value = destination.value;
-  destination.value = value;
-  setMsg("Swapped source and destination.");
+  setSelectedValues(source, destinations);
+  setSelectedValues(destination, sources);
+  updatePairCount();
+  setMsg("Swapped sources and destinations.");
+}
+
+/** Validate selections and return the form fields, or explain why not. */
+function flowFields() {
+  const fields = formFields();
+  if (!fields.sources.length || !fields.destinations.length) {
+    setMsg("Select at least one source and one destination.", true);
+    return null;
+  }
+  const pairCount = fields.sources.length * fields.destinations.length;
+  if (pairCount > MAX_FLOW_PAIRS) {
+    setMsg(
+      `That would create ${pairCount} flows, but the limit is ${MAX_FLOW_PAIRS}. Select fewer endpoints.`,
+      true,
+    );
+    return null;
+  }
+  const bandwidth = Number(fields.bandwidthMbps || 0);
+  if (
+    fields.tool === "iperf3" &&
+    fields.protocol === "UDP" &&
+    pairCount > 1 &&
+    (!Number.isFinite(bandwidth) || bandwidth <= 0)
+  ) {
+    setMsg(
+      "UDP bandwidth 0 means unlimited. Set a finite Bandwidth (Mbps) before running multiple UDP flows; unlimited UDP can saturate the links and break the control connection.",
+      true,
+    );
+    return null;
+  }
+  return fields;
 }
 
 function addToQueue() {
-  const item = buildTrafficPayload(formFields());
-  if (!item.payload.src || !item.payload.dst) {
-    setMsg("Select source and destination.", true);
-    return;
-  }
-  jqAdd(item);
-  setMsg("Added to queue.");
+  const fields = flowFields();
+  if (!fields) return;
+  const ids = jqAddMany(buildTrafficItems(fields));
+  setMsg(`Added ${countLabel(ids.length, "flow")} to the queue.`);
 }
 
 let runNowBusy = false;
 
 async function runNow() {
   if (runNowBusy) return;
-  const item = buildTrafficPayload(formFields());
-  if (!item.payload.src || !item.payload.dst) {
-    setMsg("Select source and destination.", true);
-    return;
-  }
+  const fields = flowFields();
+  if (!fields) return;
   runNowBusy = true;
   const button = byId("tg-run-now");
   if (button) button.disabled = true;
   try {
-    item.delay = 0;
-    const id = jqAdd(item);
-    setMsg("Starting...");
-    const started = await jqStartNow(id);
-    setMsg(started ? "Started." : "Start failed; see the queue.", !started);
+    const items = buildTrafficItems(fields).map((item) => ({
+      ...item,
+      delay: 0,
+    }));
+    const ids = jqAddMany(items);
+    const results = [];
+    for (let index = 0; index < ids.length; index += 1) {
+      if (index > 0) await sleep(FLOW_START_STAGGER_MS);
+      setMsg(`Starting ${index + 1} of ${ids.length}...`);
+      results.push(await jqStartNow(ids[index]));
+    }
+    const started = results.filter(Boolean).length;
+    setMsg(
+      started === ids.length
+        ? `Started ${countLabel(started, "flow")}.`
+        : `Started ${started} of ${ids.length} flows; see the queue.`,
+      started !== ids.length,
+    );
   } finally {
     runNowBusy = false;
     if (button) button.disabled = false;
@@ -372,6 +496,8 @@ byId("tg-preset-save")?.addEventListener("click", savePreset);
 byId("tg-preset-apply")?.addEventListener("click", applyPreset);
 byId("tg-preset-delete")?.addEventListener("click", deletePreset);
 byId("tg-swap")?.addEventListener("click", swapEndpoints);
+byId("tg-src")?.addEventListener("change", updatePairCount);
+byId("tg-dst")?.addEventListener("change", updatePairCount);
 byId("tg-proto").addEventListener("change", toggleProtocol);
 byId("tg-hping-rate").addEventListener("change", toggleHpingRate);
 byId("tg-add-queue").addEventListener("click", addToQueue);
@@ -384,6 +510,7 @@ if (satelliteToggle) {
 toggleTool();
 toggleProtocol();
 toggleHpingRate();
+updatePairCount();
 loadPresets();
 loadNodes();
 loadAddressability();

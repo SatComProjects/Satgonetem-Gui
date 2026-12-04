@@ -7,7 +7,7 @@
  */
 
 import { byId } from "./dom.js";
-import { retainedSelection } from "./world_model.js?v=3";
+import { retainedSelection } from "./world_model.js?v=4";
 
 const EARTH_RADIUS_KM = 6371.0;
 

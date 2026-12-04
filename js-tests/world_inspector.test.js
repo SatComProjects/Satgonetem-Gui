@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   deepLinkNode,
   linkCategory,
+  linkToggleAction,
   nearestPeers,
   summarizeLinks,
 } from "../satgonetem_gui/static/world_model.js";
@@ -41,6 +42,56 @@ describe("world inspector links", () => {
       total: 0,
       byCategory: { gsl: 0, orbital: 0, adjacent: 0 },
       incident: [],
+    });
+  });
+});
+
+describe("world link toggle action", () => {
+  it("offers Delete for an active link", () => {
+    expect(
+      linkToggleAction({ src: "Sat0", dst: "Sat1", is_active: true }),
+    ).toEqual({
+      is_active: true,
+      state_label: "Active",
+      label: "Delete",
+      action: "down",
+      endpoint: "/api/links/down",
+      next_is_active: false,
+    });
+  });
+
+  it("offers Restore for a down link", () => {
+    expect(
+      linkToggleAction({ src: "Sat0", dst: "Sat1", is_active: false }),
+    ).toEqual({
+      is_active: false,
+      state_label: "Down",
+      label: "Restore",
+      action: "up",
+      endpoint: "/api/links/up",
+      next_is_active: true,
+    });
+  });
+
+  it("treats a missing is_active as active", () => {
+    expect(linkToggleAction({ src: "Sat0", dst: "Sat1" })).toMatchObject({
+      is_active: true,
+      state_label: "Active",
+      label: "Delete",
+      action: "down",
+      endpoint: "/api/links/down",
+      next_is_active: false,
+    });
+  });
+
+  it("treats an unknown link as active", () => {
+    expect(linkToggleAction(null)).toMatchObject({
+      is_active: true,
+      state_label: "Active",
+      label: "Delete",
+      action: "down",
+      endpoint: "/api/links/down",
+      next_is_active: false,
     });
   });
 });
