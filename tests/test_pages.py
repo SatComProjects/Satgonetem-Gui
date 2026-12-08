@@ -40,6 +40,15 @@ def test_world_plot_controls_keep_an_accessible_name_when_collapsed(client) -> N
     assert 'id="cb-link-usage"' in response.text
 
 
+def test_traffic_page_defaults_to_reno_and_tenth_second_interval(client) -> None:
+    """The traffic form defaults iperf3 CCA to reno and interval to 0.1 s."""
+    response = client.get("/traffic")
+
+    assert response.status_code == 200
+    assert 'id="tg-interval" value="0.1"' in response.text
+    assert '<option value="reno" selected>reno</option>' in response.text
+
+
 def test_hidden_navigation_tabs_carry_hidden_attribute(client) -> None:
     """Topology, Connectivity, Coverage, Link Budget, Experiments, Monitor, and Matrix tabs are hidden; Nodes is visible."""
     response = client.get("/")
