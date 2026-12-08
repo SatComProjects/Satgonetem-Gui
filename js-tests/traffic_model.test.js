@@ -74,7 +74,8 @@ describe("traffic payload builder", () => {
       duration: 10,
       parallel: 1,
       bandwidth_mbps: 0,
-      interval: 1,
+      interval: 0.1,
+      congestion_control: "reno",
     });
     expect(result.payload).not.toHaveProperty("port");
   });

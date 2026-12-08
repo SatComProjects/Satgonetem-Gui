@@ -3,7 +3,7 @@ import { api } from "./api.js?v=4";
 import { byId, setStatus } from "./dom.js";
 // Keep this queue.js version in sync with the script tag in templates/base.html.
 import { jqAddMany, jqStartNow } from "./queue.js?v=29";
-import { MAX_FLOW_PAIRS, buildTrafficItems } from "./traffic_model.js?v=1";
+import { MAX_FLOW_PAIRS, buildTrafficItems } from "./traffic_model.js?v=2";
 import {
   PRESETS_KEY,
   findPreset,

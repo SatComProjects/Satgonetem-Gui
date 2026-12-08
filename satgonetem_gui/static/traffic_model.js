@@ -56,9 +56,9 @@ export function buildTrafficPayload(fields) {
     payload.duration = intOr(fields.duration, 10);
     payload.bandwidth_mbps = numberOr(fields.bandwidthMbps, 0);
     payload.parallel = intOr(fields.parallel, 1);
-    payload.interval = numberOr(fields.interval, 1);
+    payload.interval = numberOr(fields.interval, 0.1);
     if (payload.protocol === "TCP") {
-      payload.congestion_control = fields.congestionControl || "bbr";
+      payload.congestion_control = fields.congestionControl || "reno";
       payload.window_size = fields.windowSize || "";
       payload.bidir = Boolean(fields.bidir);
     } else {
