@@ -1,6 +1,6 @@
 /** Pure helpers for dashboard container and routing controls. */
 
-export const MAX_DOCKER_NODES = 1000;
+export const MAX_DOCKER_NODES = 2000;
 export const MAX_DYNAMIC_ROUTING_SATELLITES = 200;
 export const DYNAMIC_ROUTING_METHODS = new Set(["dynamic-ospf", "dynamic-isis"]);
 

@@ -9,27 +9,27 @@ import {
 } from "../satgonetem_gui/static/dashboard_model.js";
 
 describe("dashboard Docker start guard", () => {
-  it("allows starting containers up to 1000 total nodes", () => {
-    expect(MAX_DOCKER_NODES).toBe(1000);
+  it("allows starting containers up to 2000 total nodes", () => {
+    expect(MAX_DOCKER_NODES).toBe(2000);
     expect(
       dockerStartBlockedReason({
         constellation_loaded: true,
         gonetem_is_on: false,
-        satellites: 900,
+        satellites: 1900,
         ground_stations: 100,
       }),
     ).toBeNull();
   });
 
-  it("blocks starting containers when total nodes exceed 1000", () => {
+  it("blocks starting containers when total nodes exceed 2000", () => {
     const reason = dockerStartBlockedReason({
       constellation_loaded: true,
       gonetem_is_on: false,
-      satellites: 950,
+      satellites: 1950,
       ground_stations: 51,
     });
-    expect(reason).toContain("1001");
-    expect(reason).toContain("1000");
+    expect(reason).toContain("2001");
+    expect(reason).toContain("2000");
   });
 
   it("does not block stopping already-running containers or unloaded state", () => {
@@ -37,7 +37,7 @@ describe("dashboard Docker start guard", () => {
       dockerStartBlockedReason({
         constellation_loaded: true,
         gonetem_is_on: true,
-        satellites: 1500,
+        satellites: 2500,
         ground_stations: 100,
       }),
     ).toBeNull();

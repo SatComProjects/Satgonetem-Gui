@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "satgonetem-gui"
-version = "0.2.2"
+version = "0.2.3"
 description = "Web-based GUI control panel for the SatGoNetem satellite constellation network emulation framework."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -16,7 +16,7 @@ dependencies = [
     "pydantic>=2.0",
     "python-multipart>=0.0.9",
     "pyyaml>=6.0",
-    "satgonetem @ git+https://github.com/satcomprojects/satgonetem@v0.4.1",
+    "satgonetem @ git+https://github.com/satcomprojects/satgonetem@v0.5.0",
     "uvicorn[standard]>=0.29.0",
 ]
 
@@ -35,7 +35,7 @@ include = ["satgonetem_gui*"]
 satgonetem_gui = ["static/**/*", "templates/**/*", "data/**/*"]
 
 [tool.uv.sources]
-satgonetem = { git = "https://github.com/satcomprojects/satgonetem", tag = "v0.4.1" }
+satgonetem = { git = "https://github.com/satcomprojects/satgonetem", tag = "v0.5.0" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -152,14 +152,14 @@ test("new project seeds default 100-station ground object", async ({ page }) => 
 });
 
 
-test("dashboard disables Docker start when total nodes exceed 1000", async ({ page }) => {
+test("dashboard disables Docker start when total nodes exceed 2000", async ({ page }) => {
   await page.route("**/api/status", async (route) => {
     await route.fulfill({
       json: {
         constellation_loaded: true,
-        satellites: 950,
+        satellites: 1950,
         ground_stations: 51,
-        links: 2000,
+        links: 4000,
         gonetem_is_on: false,
         simulation_updating: false,
         current_step: 0,
@@ -173,8 +173,8 @@ test("dashboard disables Docker start when total nodes exceed 1000", async ({ pa
 
   await page.goto("/");
   await expect(page.locator("#btn-gonetem")).toBeDisabled();
-  await expect(page.locator("#gonetem-limit-msg")).toContainText("1001");
-  await expect(page.locator("#gonetem-limit-msg")).toContainText("1000");
+  await expect(page.locator("#gonetem-limit-msg")).toContainText("2001");
+  await expect(page.locator("#gonetem-limit-msg")).toContainText("2000");
 });
 
 

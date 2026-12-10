@@ -11,7 +11,7 @@ import {
   dockerStartBlockedReason,
   dynamicRoutingBlockedReason,
   isRoutingMethodAllowed,
-} from "./dashboard_model.js?v=3";
+} from "./dashboard_model.js?v=4";
 import { setStatus } from "./dom.js";
 import { initSimulationControls } from "./simulation_controls.js?v=2";
 import { runPreflight } from "./preflight_ui.js?v=2";
