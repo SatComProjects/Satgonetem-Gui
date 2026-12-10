@@ -305,7 +305,7 @@ cycles.
 ### Cross-repository changes
 
 - The GUI consumes SatGoNetem from the pinned Git tag in `pyproject.toml`
-  (`v0.4.1`, resolved commit `7ce36aa6ffe16d4116eab47127fc4434d7d55050`) and
+  (`v0.5.0`, resolved commit `7af3daa709e21127e0045a50353bf86339c30fed`) and
   records the resolved revision in `uv.lock`. The runtime dependency is a PEP
   508 direct URL so built wheel metadata carries the pin, and
   `[tool.uv.sources]` pins the same tag for `uv` resolution.

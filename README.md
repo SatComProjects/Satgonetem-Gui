@@ -34,7 +34,7 @@ A web-based control panel for the [SatGoNetem](https://github.com/satcomprojects
 
 - Python >= 3.10 (CI runs 3.12)
 - Node >= 24 for the frontend tooling and test suites
-- SatGoNetEm **v0.4.1** (pinned Git tag)
+- SatGoNetEm **v0.5.0** (pinned Git tag)
 - A modern web browser with WebGL support (for the 3D globe; unsupported
   browsers get a fallback message)
 
@@ -47,7 +47,7 @@ the committed lock file:
 uv sync --locked --extra dev
 ```
 
-SatGoNetEm enters through a PEP 508 direct URL pinned to the `v0.4.1` tag in
+SatGoNetEm enters through a PEP 508 direct URL pinned to the `v0.5.0` tag in
 `pyproject.toml`; `uv.lock` records the resolved commit.
 
 For a plain virtual environment, `pip` resolves the same direct Git URL, which
