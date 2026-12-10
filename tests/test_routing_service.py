@@ -537,13 +537,13 @@ def test_startup_cleanup_closes_running_projects_and_never_raises() -> None:
     asyncio.run(broken.startup_cleanup())
 
 
-def test_start_gonetem_rejects_projects_over_1000_nodes() -> None:
-    """Projects with more than 1000 total nodes cannot start Docker containers."""
+def test_start_gonetem_rejects_projects_over_2000_nodes() -> None:
+    """Projects with more than 2000 total nodes cannot start Docker containers."""
 
     class LargeReader(FakeReader):
         def status(self, topology):
             data = super().status(topology)
-            data["satellites"] = 950
+            data["satellites"] = 1950
             data["ground_stations"] = 51
             return data
 
@@ -555,18 +555,18 @@ def test_start_gonetem_rejects_projects_over_1000_nodes() -> None:
         asyncio.run(service.start_gonetem())
 
     assert error.value.status_code == 409
-    assert "1001" in error.value.message
-    assert "1000" in error.value.message
+    assert "2001" in error.value.message
+    assert "2000" in error.value.message
     assert controller.calls == []
 
 
-def test_start_gonetem_allows_projects_with_exactly_1000_nodes() -> None:
-    """Projects with exactly 1000 total nodes may still start Docker containers."""
+def test_start_gonetem_allows_projects_with_exactly_2000_nodes() -> None:
+    """Projects with exactly 2000 total nodes may still start Docker containers."""
 
     class BoundaryReader(FakeReader):
         def status(self, topology):
             data = super().status(topology)
-            data["satellites"] = 900
+            data["satellites"] = 1900
             data["ground_stations"] = 100
             return data
 
