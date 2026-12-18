@@ -95,6 +95,20 @@ The topology adapter wraps private operations (`_sync_node_positions`,
 `_apply_network_config`) and the raw iperf interval data. Routes and services do
 not import those dependency internals.
 
+## Container packaging
+
+`Dockerfile` builds the all-in-one `jariassuarez/sgnt:gui` image in three
+stages: `gonetem-builder` compiles `gonetem-server`/`gonetem-console` from the
+pinned SatGoNetEm GoNetEm tag (`v1.0.0`), `gui-builder` installs the GUI from
+`uv.lock` (`v0.5.0` SatGoNetEm pin), and `runtime` adds Docker Engine, `tini`,
+and the Go binaries. `docker/all-in-one/entrypoint.sh` starts an inner
+`dockerd`, pulls missing node images, starts `gonetem-server` on loopback
+`:10110`, and starts the GUI on `:8000`; `docker-compose.yml` wraps the image
+(`jariassuarez/sgnt:gui`) with a local-build fallback. Contract tests in
+`tests/test_all_in_one_docker.py` use stubbed binaries and do not require
+Docker or privileged execution; a real nested-Docker run remains a manual host
+check.
+
 ## Phase 1 changes
 
 - Added `ProjectSession`/`ProjectTaskManager` with single-flight reservation,
@@ -526,18 +540,19 @@ not import those dependency internals.
 
 ## Current measurements
 
-Measured on 2026-11-26 with Python 3.12.16, pytest 9.2.0, and coverage
+Measured on 2026-12-18 with Python 3.14.4, pytest 9.2.0, and coverage
 7.17.1:
 
 ```bash
 uv run pytest --cov=satgonetem_gui --cov-report=term-missing
 ```
 
-Result: **846 passed, 1 skipped** in about 60 s with coverage. Frontend:
-**187 Vitest tests**, **57 Playwright tests**.
+Result: **901 passed, 1 skipped** in about 53 s with coverage. Frontend:
+**215 Vitest tests passed**; the Playwright suite was not re-run for this
+change.
 
 Branch coverage is enabled with an 85% minimum; the current suite is at
-**90.05%** over 5,112 statements.
+**89.04%** over 5,224 statements.
 
 ## Tooling decisions
 
