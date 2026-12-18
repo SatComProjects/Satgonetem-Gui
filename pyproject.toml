@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "satgonetem-gui"
-version = "0.2.3"
+version = "0.2.4"
 description = "Web-based GUI control panel for the SatGoNetem satellite constellation network emulation framework."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -61,3 +61,6 @@ extend-exclude = [".venv", "build", "dist"]
 
 [tool.ruff.lint]
 select = ["E9", "F", "I"]
+
+[tool.ruff.lint.isort]
+known-third-party = ["docker"]

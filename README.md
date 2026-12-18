@@ -32,7 +32,10 @@ A web-based control panel for the [SatGoNetem](https://github.com/satcomprojects
 
 ## Requirements
 
-- Python >= 3.10 (CI runs 3.12)
+- Linux with Docker and permission to run a `--privileged` container (for the
+  all-in-one image; kernel support for `veth`, `sch_netem`, `sch_tbf`, and
+  `openvswitch`)
+- Python >= 3.10 (CI runs 3.12) for the local installation
 - Node >= 24 for the frontend tooling and test suites
 - SatGoNetEm **v0.5.0** (pinned Git tag)
 - A modern web browser with WebGL support (for the 3D globe; unsupported
@@ -61,19 +64,74 @@ pip install -e .
 
 ## Running the Application
 
-Start the web server with:
+Three supported ways to run the GUI, in recommended order:
+
+### 1. Docker (`docker run`)
+
+The `jariassuarez/sgnt:gui` image bundles the GUI, SatGoNetEm, `gonetem-server`,
+and an inner Docker daemon. On first start it pulls the node images it needs
+(`SATGONETEM_GUI_PULL_IMAGES=core`, the default), then starts GoNetEm on
+`127.0.0.1:10110` inside the container and the GUI on port 8000.
+
+```bash
+docker run -d --name satgonetem-gui --privileged --restart unless-stopped \
+  -p 127.0.0.1:8000:8000 \
+  -v satgonetem-gui-docker:/var/lib/docker \
+  -v satgonetem-gui-data:/data \
+  jariassuarez/sgnt:gui
+docker logs -f satgonetem-gui
+```
+
+Open **http://localhost:8000** once the logs report the GUI is starting.
+`/var/lib/docker` caches the inner Docker images and `/data` keeps projects and
+GoNetEm workdir state. Set `SATGONETEM_GUI_PULL_IMAGES=none` for offline hosts
+whose image store is already populated. To build the image from a checkout
+instead of pulling it, run `docker build -t jariassuarez/sgnt:gui .` first.
+
+### 2. Docker Compose (`docker compose up -d`)
+
+From a checkout of this repository:
+
+```bash
+docker compose up -d            # pulls jariassuarez/sgnt:gui, or builds it if unavailable
+docker compose up -d --build    # force a local rebuild from the Dockerfile
+docker logs -f satgonetem-gui
+```
+
+Compose publishes the GUI on `127.0.0.1:8000` by default and mounts the
+`satgonetem-gui-docker` and `satgonetem-gui-data` named volumes. Override the
+host binding with `SATGONETEM_GUI_HOST_BIND` and `SATGONETEM_GUI_HOST_PORT`.
+Stop it with `docker compose down` (add `-v` to also delete the volumes and
+their cached images/projects).
+
+The image and its entrypoint accept these container settings (also forwarded by
+Compose):
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `SATGONETEM_GUI_PULL_IMAGES` | `core` | Pull all required node images (`core`/`all`), or `none` to skip pulls. |
+| `SATGONETEM_GUI_IMAGE_VERSION` | `0.6.0` | Tag used for untagged `mroy31/gonetem-*` node images. |
+| `SATGONETEM_GUI_DOCKERD_TIMEOUT` | `60` | Seconds to wait for the inner Docker daemon. |
+| `SATGONETEM_GUI_DOCKERD_STORAGE_DRIVER` | `overlay2` | Storage driver for the inner Docker daemon. |
+| `SATGONETEM_GUI_ALLOWED_HOSTS` | empty | Extra allowed `Host` names (comma-separated). |
+
+Inside the container the image sets `SATGONETEM_GUI_HOST=0.0.0.0`,
+`SATGONETEM_GUI_PORT=8000`, and `SATGONETEM_GUI_SAVE_ROOT=/data/projects`.
+
+### 3. Local Python
+
+Install the project first (see [Installation](#installation)), then start the
+web server with:
 
 ```bash
 python -m satgonetem_gui.main
 ```
 
-or 
+or
 
 ```bash
 python satgonetem_gui/main.py
 ```
-
-
 
 The GUI will be available at **http://localhost:8000**.
 
@@ -105,6 +163,9 @@ js-tests/               # Vitest unit tests for pure frontend models
 e2e/                    # Playwright page smoke tests
 docs/                   # Architecture notes and test baseline
 package.json            # Frontend test/tooling manifest
+Dockerfile              # All-in-one image (GoNetEm + GUI + inner dockerd)
+docker-compose.yml      # Published-image/local-build Compose wrapper
+docker/all-in-one/      # Entrypoint, GoNetEm config, and sysctl tuning
 ```
 
 ## Pages
@@ -390,6 +451,12 @@ browser mutations from another origin are rejected. If a deliberate reverse
 proxy or non-loopback hostname is used, add it to
 `SATGONETEM_GUI_ALLOWED_HOSTS` (comma-separated). Do not bind it to a public
 interface without placing it behind an authenticating reverse proxy.
+
+The all-in-one image requires `--privileged` because its inner Docker daemon and
+the GoNetEm server create network namespaces, veth pairs, and containers on the
+host kernel. Compose publishes the GUI on `127.0.0.1:8000` by default; the
+container itself listens on `0.0.0.0:8000` so Docker port publishing works, and
+the same `Host`/`Origin` request guards apply.
 
 ## Development
 
