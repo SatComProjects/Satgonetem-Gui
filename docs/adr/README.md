@@ -38,6 +38,7 @@ Add a link to each new record here.
 - [0005 — Link metrics scope and deferred utilization](0005-link-metrics-scope.md)
 - [0006 — Preflight diagnostics and honest build phases](0006-preflight-and-build-phases.md)
 - [0007 — Usage-based link coloring](0007-usage-link-coloring.md)
+- [0008 — All-in-one Docker image with an inner Docker daemon](0008-all-in-one-docker-image.md)
 
 ## Related documents
 

@@ -1,0 +1,25 @@
+services:
+  satgonetem-gui:
+    image: jariassuarez/sgnt:gui
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: satgonetem-gui
+    privileged: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "${SATGONETEM_GUI_HOST_BIND:-127.0.0.1}:${SATGONETEM_GUI_HOST_PORT:-8000}:8000"
+    environment:
+      - SATGONETEM_GUI_PULL_IMAGES=${SATGONETEM_GUI_PULL_IMAGES:-core}
+      - SATGONETEM_GUI_IMAGE_VERSION=${SATGONETEM_GUI_IMAGE_VERSION:-0.6.0}
+      - SATGONETEM_GUI_DOCKERD_TIMEOUT=${SATGONETEM_GUI_DOCKERD_TIMEOUT:-60}
+      - SATGONETEM_GUI_DOCKERD_STORAGE_DRIVER=${SATGONETEM_GUI_DOCKERD_STORAGE_DRIVER:-overlay2}
+      - SATGONETEM_GUI_ALLOWED_HOSTS=${SATGONETEM_GUI_ALLOWED_HOSTS:-}
+    volumes:
+      - satgonetem-gui-docker:/var/lib/docker
+      - satgonetem-gui-data:/data
+
+volumes:
+  satgonetem-gui-docker:
+  satgonetem-gui-data:
