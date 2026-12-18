@@ -61,3 +61,6 @@ extend-exclude = [".venv", "build", "dist"]
 
 [tool.ruff.lint]
 select = ["E9", "F", "I"]
+
+[tool.ruff.lint.isort]
+known-third-party = ["docker"]
